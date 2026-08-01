@@ -1,7 +1,7 @@
 ---
 title: "Solander Mobile: Capacitor wrapper for Chatto + WS-Gateway push proxy"
 type: feat
-status: active
+status: completed
 date: 2026-07-31
 ---
 
