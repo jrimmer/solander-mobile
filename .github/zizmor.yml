@@ -1,0 +1,23 @@
+# zizmor configuration — targeted ignores with justification.
+#
+# Actions are SHA-pinned; permissions are minimal; release builds install
+# hermetic (no explicit cache). The two remaining audit classes below are
+# documented as not applicable to this repo's CI:
+#
+# - artipacked: the release artifacts (.ipa/.apk) are UNSIGNED dev builds —
+#   no credentials, tokens, or secrets are baked into them, so there is
+#   nothing to persist via artifacts. Revisit when store signing is added
+#   (the store-submission follow-up), at which point signed artifacts must
+#   be treated as credential-bearing.
+# - cache-poisoning: release builds use no explicit dependency cache; the
+#   pnpm/action-setup store cache only affects unsigned dev builds, where a
+#   poisoned entry could at worst tamper with a throwaway dev artifact. The
+#   audit's confidence is Low. Revisit if release builds ever adopt signing
+#   or publish production artifacts.
+rules:
+  artipacked:
+    ignore:
+      - release.yml
+  cache-poisoning:
+    ignore:
+      - release.yml

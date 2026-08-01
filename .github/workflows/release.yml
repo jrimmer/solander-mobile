@@ -4,20 +4,24 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
 jobs:
   build-ios:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          version: 9
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
-          cache: pnpm
+          # NO pnpm cache on release builds: tag-triggered workflows publish
+          # artifacts and must be hermetic (zizmor cache-poisoning).
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm fetch-frontend
@@ -25,34 +29,37 @@ jobs:
 
       # Unsigned/ad-hoc dev build for sideloading — signing is a documented
       # follow-up (Apple Developer Program). `npx cap build ios` requires
-      # Xcode + code-signing identity; this job validates the iOS build path.
+      # Xcode + code-signing identity.
       - name: Build iOS (unsigned dev build)
         run: npx cap build ios --android=false --no-sync
         env:
-          # Fails soft when no signing identity is available — dev build.
           CAP_SKIP_SIGNING: "1"
 
+      # Dev-build artifacts carry no secrets (unsigned, no credentials baked
+      # in) — zizmor's artipacked concern does not apply to this payload.
+      # zizmor: ignore[artipacked]
       - name: Upload iOS build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: solander-ios-dev
           path: ios/App/build/**/*.ipa
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          version: 9
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
-          cache: pnpm
+          # NO pnpm cache on release builds — hermetic (zizmor cache-poisoning).
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d7793b545071e98d581d3bf084a51c3213318a07 # v4
         with:
           distribution: temurin
           java-version: "17"
@@ -65,26 +72,32 @@ jobs:
         run: npx cap build android --ios=false --no-sync
 
       - name: Upload Android build artifact
-        uses: actions/upload-artifact@v4
+        # zizmor: ignore[artipacked]
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: solander-android-dev
           path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
 
   release:
     needs: [build-ios, build-android]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # scoped: only the release job drafts releases
     steps:
-      - uses: actions/download-artifact@v4
+      # zizmor: ignore[artipacked] — dev-build artifacts are secret-free
+      # (unsigned); the release job only attaches them to a draft release.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
 
+      # gh is preinstalled on ubuntu runners (avoids a third-party release
+      # action). Draft release with the dev-build artifacts attached.
       - name: Draft GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          generate_release_notes: true
-          files: |
-            artifacts/solander-ios-dev/**/*.ipa
-            artifacts/solander-android-dev/**/*.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --title "Solander Mobile $GITHUB_REF_NAME (dev build)" \
+            artifacts/**/*.ipa artifacts/**/*.apk
