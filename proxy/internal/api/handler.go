@@ -229,13 +229,25 @@ func constantTimeEqual(a, b string) bool {
 	return v == 0
 }
 
+// remoteIP strips the port from a RemoteAddr so the rate budget is per-IP,
+// not per-TCP-connection (a new connection otherwise gets a fresh budget).
+func remoteIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return remoteAddr
+	}
+	return host
+}
+
 // --- minimal fixed-window rate limiter ---
 
+const rateLimiterMaxEntries = 4096
+
 type rateLimiter struct {
-	mu      sync.Mutex
-	limit   int
-	window  time.Duration
-	hits    map[string]*windowHits
+	mu     sync.Mutex
+	limit  int
+	window time.Duration
+	hits   map[string]*windowHits
 }
 
 type windowHits struct {
@@ -251,6 +263,14 @@ func (l *rateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	// Opportunistic pruning bounds the map (review fix: unbounded growth).
+	if len(l.hits) > rateLimiterMaxEntries {
+		for k, wh := range l.hits {
+			if now.Sub(wh.start) >= l.window {
+				delete(l.hits, k)
+			}
+		}
+	}
 	wh := l.hits[key]
 	if wh == nil || now.Sub(wh.start) >= l.window {
 		l.hits[key] = &windowHits{start: now, count: 1}

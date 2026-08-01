@@ -99,13 +99,53 @@ function isDuplicate(notificationId: string): boolean {
 	return false;
 }
 
-/** Stable numeric id for LocalNotifications from a string notification id. */
+// Stable numeric id for LocalNotifications from a string notification id.
+// Collision-avoiding: if the hash is already allocated to a DIFFERENT id,
+// scan for the next free value (review fix — hash collisions silently
+// replaced one notification with another).
+const allocatedIds = new Map<number, string>();
+
 function numericId(notificationId: string): number {
 	let hash = 0;
 	for (let i = 0; i < notificationId.length; i++) {
 		hash = (hash * 31 + notificationId.charCodeAt(i)) >>> 0;
 	}
-	return hash % 0x7fffffff;
+	const id = hash % 0x7fffffff;
+	const owner = allocatedIds.get(id);
+	if (owner === notificationId) {
+		return id;
+	}
+	if (owner === undefined) {
+		allocatedIds.set(id, notificationId);
+		return id;
+	}
+	// Collision — find the next free id.
+	let probe = (id + 1) % 0x7fffffff;
+	while (probe !== id) {
+		const o = allocatedIds.get(probe);
+		if (o === undefined) {
+			allocatedIds.set(probe, notificationId);
+			return probe;
+		}
+		probe = (probe + 1) % 0x7fffffff;
+	}
+	return id;
+}
+
+/**
+ * Look up the numeric id allocated to a notification id, or null. Unlike
+ * numericId this never allocates.
+ */
+function lookupAllocatedId(notificationId: string): number | null {
+	for (const [id, owner] of allocatedIds) {
+		if (owner === notificationId) return id;
+	}
+	return null;
+}
+
+/** Test hook: clear the id allocation table. */
+export function clearAllocatedIds(): void {
+	allocatedIds.clear();
 }
 
 /**
@@ -141,9 +181,15 @@ export async function cancelLocalNotification(
 	notificationId: string,
 ): Promise<void> {
 	dedupeSeen.delete(notificationId);
+	// Look up the allocated id WITHOUT allocating a new slot for a
+	// notification that may never have been scheduled (review fix).
+	const id = lookupAllocatedId(notificationId);
+	if (id !== null) {
+		allocatedIds.delete(id);
+	}
 	const plugin = getLocalNotifications();
 	if (!plugin) return;
-	await plugin.cancel({ notifications: [{ id: numericId(notificationId) }] });
+	await plugin.cancel({ notifications: [{ id: id ?? numericId(notificationId) }] });
 }
 
 /** Handle a decoded realtime frame (notification_created / notification_dismissed). */

@@ -70,21 +70,37 @@ func NewManager(dispatch *Dispatcher, logger *log.Logger) *Manager {
 }
 
 // EnsureSession opens (or reuses) the WS for a registration.
+//
+// The map check+insert happens under the manager lock BEFORE dialing so two
+// concurrent calls for the same key cannot both dial and race (review fix).
+// The dial itself is outside the lock; a failed dial removes the inserted
+// entry again.
 func (m *Manager) EnsureSession(reg *store.Registration) error {
 	key := reg.Key()
 	m.mu.Lock()
 	existing := m.sessions[key]
-	m.mu.Unlock()
 	if existing != nil && existing.alive() {
+		m.mu.Unlock()
 		return nil
 	}
 	cli := NewClient(reg, m.dispatch, m.logger)
-	if err := cli.Start(context.Background()); err != nil {
-		return err
-	}
-	m.mu.Lock()
 	m.sessions[key] = cli
 	m.mu.Unlock()
+
+	if err := cli.Start(context.Background()); err != nil {
+		// Remove our own entry on failure; terminal auth failures are routed
+		// to OnAuthFailure so the store drops the dead-token registration.
+		m.mu.Lock()
+		if m.sessions[key] == cli {
+			delete(m.sessions, key)
+		}
+		m.mu.Unlock()
+		var authErr *AuthFailureError
+		if errors.As(err, &authErr) && OnAuthFailure != nil {
+			OnAuthFailure(key, authErr)
+		}
+		return err
+	}
 	go m.watch(cli, key)
 	return nil
 }
@@ -104,39 +120,59 @@ func (m *Manager) CloseSession(deviceToken string) error {
 
 // watch runs the client's run loop and handles reconnects / auth failures.
 func (m *Manager) watch(cli *Client, key string) {
-	err := cli.run()
-	m.mu.Lock()
-	delete(m.sessions, key)
-	m.mu.Unlock()
+	for {
+		err := cli.run()
+		m.mu.Lock()
+		current := m.sessions[key]
+		if current != cli {
+			// A newer client replaced us (re-register raced our exit) — leave
+			// the current session alone.
+			m.mu.Unlock()
+			return
+		}
+		delete(m.sessions, key)
+		m.mu.Unlock()
 
-	var authErr *AuthFailureError
-	switch {
-	case err == nil:
-		// Clean stop (unregister).
-		return
-	case errors.As(err, &authErr):
-		// Terminal: drop the registration — retrying a dead bearer token
-		// silently kills push (review fix).
-		m.logger.Printf("chatto: dropping registration %s: %v", key, authErr)
-		if m.dispatch != nil && m.dispatch.Registry != nil {
-			m.dispatch.Registry(key[:strings.IndexByte(key, 0)])
-		}
-		// Signal the proxy's store to remove the registration.
-		if OnAuthFailure != nil {
-			OnAuthFailure(key, authErr)
-		}
-	default:
-		// Transient — schedule reconnect with backoff.
-		m.logger.Printf("chatto: session %s closed (%v) — reconnecting", key, err)
-		cli.retryBackoff = initialBackoff
-		go func() {
-			select {
-			case <-time.After(cli.retryBackoff):
-				if err := m.EnsureSession(cli.reg); err != nil {
-					m.logger.Printf("chatto: reconnect failed for %s: %v", key, err)
-				}
+		var authErr *AuthFailureError
+		switch {
+		case err == nil || cli.stopped():
+			// Clean stop (unregister) — no reconnect.
+			return
+		case errors.As(err, &authErr):
+			// Terminal: drop the registration — retrying a dead bearer token
+			// silently kills push (review fix).
+			m.logger.Printf("chatto: dropping registration %s: %v", key, authErr)
+			if OnAuthFailure != nil {
+				OnAuthFailure(key, authErr)
 			}
-		}()
+			return
+		default:
+			// Transient — reconnect with exponential backoff (cap maxBackoff),
+			// honoring the server's suggested retry_after_ms when provided.
+			backoff := cli.retryBackoff
+			if backoff <= 0 {
+				backoff = initialBackoff
+			}
+			if cli.retryAfterMs > 0 {
+				backoff = time.Duration(cli.retryAfterMs) * time.Millisecond
+			}
+			m.logger.Printf("chatto: session %s closed (%v) — reconnecting in %s", key, err, backoff)
+			select {
+			case <-cli.stopCh:
+				return
+			case <-time.After(backoff):
+			}
+			next := cli.retryBackoff * 2
+			if next > maxBackoff {
+				next = maxBackoff
+			}
+			cli.retryBackoff = next
+			if err := m.EnsureSession(cli.reg); err != nil {
+				m.logger.Printf("chatto: reconnect failed for %s: %v", key, err)
+				return
+			}
+			return
+		}
 	}
 }
 
@@ -155,10 +191,21 @@ type Client struct {
 	stopOnce     sync.Once
 	mu           sync.Mutex
 	retryBackoff time.Duration
+	retryAfterMs uint32
 
 	// dialOverride is a test seam that bypasses the public-IP dial guard
 	// (loopback httptest servers). nil in production.
 	dialOverride func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+// stopped reports whether stop() has been called (guards ghost reconnects).
+func (c *Client) stopped() bool {
+	select {
+	case <-c.stopCh:
+		return true
+	default:
+		return false
+	}
 }
 
 func NewClient(reg *store.Registration, dispatch *Dispatcher, logger *log.Logger) *Client {
@@ -171,6 +218,9 @@ func NewClient(reg *store.Registration, dispatch *Dispatcher, logger *log.Logger
 }
 
 func (c *Client) alive() bool {
+	if c.stopped() {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.conn != nil
@@ -260,8 +310,19 @@ func (c *Client) run() error {
 		}
 		_, data, err := conn.ReadMessage()
 		if err != nil {
+			// A stop() close during a blocked ReadMessage looks like a
+			// connection error — classify as a clean stop, not a transient
+			// failure (review fix: no ghost reconnects after unregister).
+			if c.stopped() {
+				return nil
+			}
 			return err
 		}
+		// Chatto's liveness is app-level (pong/heartbeat frames delivered via
+		// ReadMessage), so refresh the deadline after EVERY successful read —
+		// otherwise every connection hard-times-out at pongWait (review fix).
+		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+
 		frame, err := decodeServerFrame(data)
 		if err != nil {
 			c.logger.Printf("chatto: undecodable frame for %s: %v", c.reg.UserID, err)
@@ -270,8 +331,14 @@ func (c *Client) run() error {
 		switch {
 		case frame.err != nil && frame.err.fatal:
 			return &AuthFailureError{Code: frame.err.code, Message: frame.err.message}
+		case frame.err != nil && !frame.err.fatal:
+			// Non-fatal error — log and continue reading (server decides).
+			c.logger.Printf("chatto: non-fatal error for %s: %s %s", c.reg.UserID, frame.err.code, frame.err.message)
 		case frame.close != nil && !frame.close.reconnect:
 			return &AuthFailureError{Code: frame.close.code, Message: frame.close.message}
+		case frame.close != nil && frame.close.reconnect:
+			c.retryAfterMs = frame.close.retryAfterMs
+			return fmt.Errorf("chatto: server requested reconnect (%s)", frame.close.code)
 		case frame.kind == 9 && frame.projectionEvent != nil:
 			c.handleProjection(frame.projectionEvent)
 		}

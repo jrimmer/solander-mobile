@@ -97,11 +97,6 @@ declare global {
 		);
 	}
 
-	function isExternalUrl(url: string): boolean {
-		if (!url) return false;
-		return url.indexOf("http://") === 0 || url.indexOf("https://") === 0;
-	}
-
 	function rewriteOriginUrl(url: string): string {
 		const serverUrl = getServerUrl();
 		if (!serverUrl) return url;
@@ -325,18 +320,25 @@ declare global {
 		// Webview-origin navigations (capacitor://localhost / https://localhost)
 		// are internal SPA routing, not external OAuth redirects.
 		if (isCapacitorOrigin(url)) return;
+		// Only intercept the Chatto authorize endpoint — other external
+		// navigations (help links, external content) must pass through
+		// unchanged (review fix: blanket interception broke those flows).
+		if (!/\/oauth\/authorize(\?|$)/.test(url)) {
+			return false;
+		}
 		const bridge = getOAuthBridge();
 		if (bridge && typeof bridge.startOAuthFlow === "function") {
 			bridge.startOAuthFlow(rewriteAuthorizeUrl(url)).catch((e) => {
 				console.warn(TAG, "oauth flow error:", e);
 			});
-			return;
+			return true;
 		}
 		console.warn(
 			TAG,
 			"no OAuth bridge registered — external navigation blocked",
 			url,
 		);
+		return true;
 	}
 
 	// Intercept window.location.href assignments to external URLs.
@@ -352,10 +354,7 @@ declare global {
 				return origGet?.call(this);
 			},
 			set: function (value: string) {
-				if (isExternalUrl(value)) {
-					openOAuthFlow(value);
-					return;
-				}
+				if (openOAuthFlow(value)) return;
 				origSet.call(this, value);
 			},
 		});
@@ -366,10 +365,7 @@ declare global {
 	if (typeof origAssign === "function") {
 		window.Location.prototype.assign = function (url: string | URL) {
 			const urlStr = typeof url === "string" ? url : url.toString();
-			if (isExternalUrl(urlStr)) {
-				openOAuthFlow(urlStr);
-				return;
-			}
+			if (openOAuthFlow(urlStr)) return;
 			return origAssign.call(this, url);
 		};
 	}
@@ -377,10 +373,7 @@ declare global {
 	if (typeof origReplace === "function") {
 		window.Location.prototype.replace = function (url: string | URL) {
 			const urlStr = typeof url === "string" ? url : url.toString();
-			if (isExternalUrl(urlStr)) {
-				openOAuthFlow(urlStr);
-				return;
-			}
+			if (openOAuthFlow(urlStr)) return;
 			return origReplace.call(this, url);
 		};
 	}
@@ -390,10 +383,7 @@ declare global {
 	if (typeof origWindowOpen === "function") {
 		window.open = function (url?: string | URL) {
 			const urlStr = typeof url === "string" ? url : (url?.toString() ?? "");
-			if (isExternalUrl(urlStr)) {
-				openOAuthFlow(urlStr);
-				return null;
-			}
+			if (openOAuthFlow(urlStr)) return null;
 			return origWindowOpen.apply(this, arguments as unknown as [string]);
 		};
 	}
@@ -433,6 +423,7 @@ declare global {
 
 	function SolanderWebSocket(url: string | URL, protocols?: string | string[]) {
 		const urlStr = typeof url === "string" ? url : url.toString();
+		let targetUrl: string | URL = url;
 		if (isCapacitorOrigin(urlStr)) {
 			const wsServerUrl = toWsUrl(getServerUrl());
 			let path = urlStr;
@@ -441,14 +432,18 @@ declare global {
 			} else if (path.indexOf("https://localhost") === 0) {
 				path = path.substring("https://localhost".length);
 			}
-			const ws = new OrigWebSocket(wsServerUrl + path, protocols);
-			installNotificationBridge(ws);
-			return ws;
+			targetUrl = wsServerUrl + path;
+		} else if (isRelativePath(urlStr) && !isRelativeSpaAsset(urlStr)) {
+			// Relative realtime URLs (e.g. "/api/realtime") must resolve against
+			// the server, not the webview origin (review fix — symmetric with
+			// the fetch layer).
+			targetUrl = toWsUrl(getServerUrl()) + urlStr;
 		}
-		const ws = new OrigWebSocket(url, protocols);
+		const ws = new OrigWebSocket(targetUrl, protocols);
 		installNotificationBridge(ws);
 		return ws;
 	}
+
 	SolanderWebSocket.prototype = OrigWebSocket.prototype;
 	// Ready-state constants are fixed by the WHATWG spec; fall back to the
 	// original constructor's values when present (e.g. real browsers),

@@ -66,13 +66,19 @@ func main() {
 		}
 	}
 
-	// Invalid device tokens (uninstall) remove the registration (FCM/APNs
-	// feedback) — see events.go isInvalidToken.
+	sessions := chatto.NewManager(dispatch, log.Default())
+
+	// Invalid device tokens (uninstall) remove the registration AND close the
+	// WS session (review fix — the store entry and the live session must not
+	// diverge).
 	chatto.SetSendErrorHook(func(dev chatto.Device, err error) {
 		if chatto.IsInvalidToken(err) {
 			if st.RemoveByDeviceToken(dev.DeviceToken) {
-				log.Printf("removed registration for invalid token %s", dev.DeviceToken)
+				log.Printf("removed registration for invalid token %s…%s",
+					dev.DeviceToken[:min(4, len(dev.DeviceToken))],
+					dev.DeviceToken[max(0, len(dev.DeviceToken)-4):])
 			}
+			_ = sessions.CloseSession(dev.DeviceToken)
 		}
 	})
 
@@ -88,7 +94,10 @@ func main() {
 		}
 	}
 
-	sessions := chatto.NewManager(dispatch, log.Default())
+	if apiKey == "" {
+		log.Println("warning: PROXY_API_KEY is not set — registration API is UNAUTHENTICATED (fail-open; set a key for any non-local deployment)")
+	}
+
 	handler := api.New(st, sessions, apiKey)
 
 	addr := ":" + port

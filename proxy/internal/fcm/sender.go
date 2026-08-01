@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -158,8 +159,11 @@ func (s *Sender) accessToken(ctx context.Context) (string, error) {
 	}
 	assertion := signingInput + "." + sig
 
+	// RFC 7523 JWT-bearer grant: the assertion must be the compact JWT itself.
+	// (A second base64url encoding was rejected by Google's token endpoint with
+	// invalid_grant — review fix.)
 	form := "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" +
-		base64.RawURLEncoding.EncodeToString([]byte(assertion))
+		url.QueryEscape(assertion)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, defaultTokenURI, strings.NewReader(form))
 	if err != nil {
 		return "", err
@@ -178,7 +182,11 @@ func (s *Sender) accessToken(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("fcm: token endpoint returned no access_token (HTTP %d)", resp.StatusCode)
 	}
 	s.accessTok = tok.AccessToken
-	s.accessExp = now.Add(time.Duration(tok.ExpiresIn)*time.Second - 5*time.Minute)
+	expires := tok.ExpiresIn
+	if expires <= 0 {
+		expires = 3600 // default 1h when absent/zero
+	}
+	s.accessExp = now.Add(time.Duration(expires)*time.Second - 5*time.Minute)
 	return s.accessTok, nil
 }
 

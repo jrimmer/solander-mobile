@@ -191,13 +191,17 @@ describe("foreground + tap listeners", () => {
 });
 
 describe("unregisterForPush", () => {
-	it("POSTs /unregister to the proxy", async () => {
+	it("POSTs /unregister to the proxy with the persisted device token", async () => {
 		secureStore.set("solander-proxy-url", "https://proxy.example.com");
+		lsStore.set("solander-device-token", "dev-token-1");
 		await unregisterForPush();
 		expect(fetchMock).toHaveBeenCalledWith(
 			"https://proxy.example.com/unregister",
 			expect.objectContaining({ method: "POST" }),
 		);
+		const [, init] = fetchMock.mock.calls[0]!;
+		const body = JSON.parse(String(init.body));
+		expect(body.deviceToken).toBe("dev-token-1");
 	});
 
 	it("no-ops when no proxy URL is configured", async () => {
@@ -213,12 +217,16 @@ describe("signOut", () => {
 		secureStore.set("solander-bearer-token", "tok-1");
 		secureStore.set("solander-server-url", "https://chat.example.com");
 		secureStore.set("solander-proxy-url", "https://proxy.example.com");
+		lsStore.set("solander-device-token", "dev-token-1");
 
 		await signOut();
 		expect(fetchMock).toHaveBeenCalledWith(
 			"https://proxy.example.com/unregister",
 			expect.objectContaining({ method: "POST" }),
 		);
+		const [, init] = fetchMock.mock.calls[0]!;
+		const body = JSON.parse(String(init.body));
+		expect(body.deviceToken).toBe("dev-token-1");
 		expect(secureStore.has("solander-bearer-token")).toBe(false);
 		expect(secureStore.has("solander-server-url")).toBe(false);
 		expect(replace).toHaveBeenCalledWith("server-picker.html");

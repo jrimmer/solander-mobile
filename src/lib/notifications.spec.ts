@@ -85,7 +85,7 @@ describe("scheduleLocalNotification", () => {
 			eventId: "ev-1",
 		});
 		expect(schedule).toHaveBeenCalledTimes(1);
-		const arg = schedule.mock.calls[0][0] as { notifications: Array<Record<string, unknown>> };
+		const arg = schedule.mock.calls[0]![0] as { notifications: Array<Record<string, unknown>> };
 		expect(arg.notifications[0]!.extra).toEqual({
 			roomId: "room-1",
 			eventId: "ev-1",

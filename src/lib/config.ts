@@ -66,6 +66,7 @@ export async function getServerUrl(): Promise<string | null> {
 
 export async function setServerUrl(url: string): Promise<void> {
 	const normalized = url.replace(/\/+$/, "");
+	enforceHttps(normalized, "server URL");
 	await getSecureStorage().set(SERVER_URL_KEY, normalized);
 	mirrorToLocalStorage(SERVER_URL_KEY, normalized);
 }
@@ -84,6 +85,7 @@ export async function getProxyUrl(): Promise<string | null> {
 
 export async function setProxyUrl(url: string): Promise<void> {
 	const normalized = url.replace(/\/+$/, "");
+	enforceHttps(normalized, "proxy URL");
 	await getSecureStorage().set(PROXY_URL_KEY, normalized);
 }
 
@@ -107,6 +109,19 @@ export async function setProxyApiKey(key: string): Promise<void> {
 
 export async function clearProxyApiKey(): Promise<void> {
 	await getSecureStorage().remove(PROXY_API_KEY);
+}
+
+// HTTPS enforcement at the config layer (review fix — defense in depth
+// beyond the picker/settings UI): token-bearing flows must never travel
+// cleartext. A dev override (globalThis.__SOLANDER_ALLOW_INSECURE_URLS__)
+// exists for local testing against http:// servers.
+function enforceHttps(url: string, label: string): void {
+	const allowInsecure = (globalThis as Record<string, unknown>)
+		.__SOLANDER_ALLOW_INSECURE_URLS__ === true;
+	if (allowInsecure) return;
+	if (!/^https:\/\//.test(url)) {
+		throw new Error(`${label} must use https://`);
+	}
 }
 
 // --- Bearer token (SecureStorage only) ---

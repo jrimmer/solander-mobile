@@ -128,6 +128,20 @@ describe("proxy API key (SecureStorage only)", () => {
 	});
 });
 
+describe("https enforcement (review fix)", () => {
+	it("rejects a plain-http server URL", async () => {
+		await expect(
+			setServerUrl("http://chat.example.com"),
+		).rejects.toThrow(/must use https/);
+	});
+
+	it("rejects a plain-http proxy URL", async () => {
+		await expect(
+			setProxyUrl("http://proxy.example.com"),
+		).rejects.toThrow(/must use https/);
+	});
+});
+
 describe("plugin availability", () => {
 	it("throws a clear error when the SecureStorage plugin is unavailable", async () => {
 		setSecureStorageProvider(null);

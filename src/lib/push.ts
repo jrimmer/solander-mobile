@@ -33,6 +33,10 @@ import {
 } from "./config";
 import { handleForegroundPush, bufferPendingDeepLink } from "./notifications";
 
+// The push plugin's device token is persisted here so sign-out can send a
+// REAL /unregister (the plugin exposes it only via the registration event).
+const DEVICE_TOKEN_KEY = "solander-device-token";
+
 type PushNotificationsPlugin = {
 	requestPermissions: () => Promise<{ receive?: string }>;
 	register: () => Promise<void>;
@@ -123,6 +127,7 @@ export function installPushListeners(getUser: () => Promise<PushUser | null>): v
 	plugin.addListener("registration", async (event) => {
 		const token = event.value;
 		if (!token) return;
+		persistDeviceToken(token);
 		await postRegister(token, getUser);
 	}).catch((e) => {
 		console.warn("push: registration listener failed:", e);
@@ -157,6 +162,24 @@ export function installPushListeners(getUser: () => Promise<PushUser | null>): v
 	}).catch((e) => {
 		console.warn("push: tap listener failed:", e);
 	});
+}
+
+// Persist the device token so /unregister can send it later (review fix:
+// sign-out previously sent an empty token, which the proxy rejected).
+function persistDeviceToken(token: string) {
+	try {
+		localStorage.setItem(DEVICE_TOKEN_KEY, token);
+	} catch {
+		// Non-fatal — unregister falls back to a best-effort call.
+	}
+}
+
+function readDeviceToken(): string | null {
+	try {
+		return localStorage.getItem(DEVICE_TOKEN_KEY);
+	} catch {
+		return null;
+	}
 }
 
 async function postRegister(
@@ -207,11 +230,8 @@ async function authHeaders(): Promise<Record<string, string>> {
 export async function unregisterForPush(): Promise<void> {
 	const plugin = getPushPlugin();
 	const proxyUrl = await getProxyUrl();
-	if (plugin && proxyUrl) {
-		// The proxy identifies the registration by device token; the token is
-		// only known inside the plugin listener, so we re-read it via the
-		// stored value if available — otherwise a final /register with empty
-		// token is a no-op and the store is cleaned by the proxy's TTL path.
+	const deviceToken = readDeviceToken();
+	if (plugin && proxyUrl && deviceToken) {
 		try {
 			const resp = await fetch(`${proxyUrl}/unregister`, {
 				method: "POST",
@@ -219,7 +239,7 @@ export async function unregisterForPush(): Promise<void> {
 					"Content-Type": "application/json",
 					...(await authHeaders()),
 				},
-				body: JSON.stringify({ deviceToken: "" }),
+				body: JSON.stringify({ deviceToken }),
 			});
 			if (!resp.ok) {
 				console.warn(`push: /unregister failed (${resp.status})`);
@@ -228,7 +248,18 @@ export async function unregisterForPush(): Promise<void> {
 			console.warn("push: /unregister failed (will retry on next sign-in):", e);
 		}
 	}
-	tokenListenerInstalled = false;
+	// Note: the Capacitor listeners stay attached; do NOT reset
+	// tokenListenerInstalled here — resetting it on unregister would re-install
+	// duplicate registration listeners on the next bridge registration
+	// (review fix). The sign-out navigation isolates the stale closure.
+}
+
+export async function clearDeviceToken(): Promise<void> {
+	try {
+		localStorage.removeItem(DEVICE_TOKEN_KEY);
+	} catch {
+		// ignore
+	}
 }
 
 /**
@@ -239,6 +270,7 @@ export async function signOut(): Promise<void> {
 	await unregisterForPush();
 	await clearBearerToken();
 	await clearServerUrl();
+	await clearDeviceToken();
 	localStorage.removeItem(SERVER_URL_KEY);
 	// Boot guard routes to server-picker.html on next launch; also route
 	// immediately so the user sees a clean state.

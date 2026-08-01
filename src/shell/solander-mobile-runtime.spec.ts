@@ -29,6 +29,16 @@ interface RuntimeEnv {
 	setServerUrl: (url: string) => void;
 }
 
+// Explicit callable/constructable types — vitest 4's Mock type is not
+// directly callable under strict TS.
+type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type WsCtor = (new (url: string | URL, protocols?: string | string[]) => WebSocket) & {
+	CONNECTING: number;
+	OPEN: number;
+	CLOSING: number;
+	CLOSED: number;
+};
+
 /**
  * Build a fresh mock webview environment and evaluate the runtime in it.
  */
@@ -182,7 +192,7 @@ describe("solander-mobile-runtime", () => {
 		it("rewrites capacitor://localhost API calls to the server", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("capacitor://localhost/api/connect/v1/chat");
 			expect(origFetch).toHaveBeenCalledWith(
 				"https://chat.example.com/api/connect/v1/chat",
@@ -193,7 +203,7 @@ describe("solander-mobile-runtime", () => {
 		it("rewrites https://localhost API calls to the server (Android origin)", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("https://localhost/api/connect/v1/chat");
 			expect(origFetch).toHaveBeenCalledWith(
 				"https://chat.example.com/api/connect/v1/chat",
@@ -204,7 +214,7 @@ describe("solander-mobile-runtime", () => {
 		it("rewrites relative /auth/login fetch to the server", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("/auth/login", { method: "POST" });
 			expect(origFetch).toHaveBeenCalledWith(
 				"https://chat.example.com/auth/login",
@@ -214,7 +224,7 @@ describe("solander-mobile-runtime", () => {
 
 		it("passes external https URLs through untouched", async () => {
 			const { env, origFetch } = createRuntimeEnv();
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("https://chat.example.com/api/rooms");
 			expect(origFetch).toHaveBeenCalledWith(
 				"https://chat.example.com/api/rooms",
@@ -224,7 +234,7 @@ describe("solander-mobile-runtime", () => {
 
 		it("does NOT rewrite SPA assets (/_app/, /@vite/, /node_modules/)", async () => {
 			const { env, origFetch } = createRuntimeEnv();
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("/_app/version.json");
 			await fetcher("/@vite/client");
 			await fetcher("/node_modules/.vite/deps/x.js");
@@ -238,7 +248,7 @@ describe("solander-mobile-runtime", () => {
 
 		it("does NOT rewrite capacitor://localhost/_app/ assets", async () => {
 			const { env, origFetch } = createRuntimeEnv();
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("capacitor://localhost/_app/version.json");
 			expect(origFetch).toHaveBeenCalledWith(
 				"capacitor://localhost/_app/version.json",
@@ -248,7 +258,7 @@ describe("solander-mobile-runtime", () => {
 
 		it("leaves protocol-relative and blob URLs to the original fetch", async () => {
 			const { env, origFetch } = createRuntimeEnv();
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("//cdn.example.com/x.js");
 			await fetcher("blob:capacitor://localhost/uuid");
 			expect(origFetch).toHaveBeenCalledWith("//cdn.example.com/x.js", undefined);
@@ -263,7 +273,7 @@ describe("solander-mobile-runtime", () => {
 		it("rewrites capacitor://localhost/api/realtime to wss://server/api/realtime", () => {
 			const { env, origWebSocket, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const WS = env.WebSocket as unknown as typeof WebSocket;
+			const WS = env.WebSocket as unknown as WsCtor;
 			new WS("capacitor://localhost/api/realtime");
 			expect(origWebSocket).toHaveBeenCalledWith(
 				"wss://chat.example.com/api/realtime",
@@ -274,7 +284,7 @@ describe("solander-mobile-runtime", () => {
 		it("rewrites https://localhost/api/realtime to wss://server/api/realtime", () => {
 			const { env, origWebSocket, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const WS = env.WebSocket as unknown as typeof WebSocket;
+			const WS = env.WebSocket as unknown as WsCtor;
 			new WS("https://localhost/api/realtime");
 			expect(origWebSocket).toHaveBeenCalledWith(
 				"wss://chat.example.com/api/realtime",
@@ -284,8 +294,19 @@ describe("solander-mobile-runtime", () => {
 
 		it("passes external ws(s) URLs through untouched", () => {
 			const { env, origWebSocket } = createRuntimeEnv();
-			const WS = env.WebSocket as unknown as typeof WebSocket;
+			const WS = env.WebSocket as unknown as WsCtor;
 			new WS("wss://chat.example.com/api/realtime");
+			expect(origWebSocket).toHaveBeenCalledWith(
+				"wss://chat.example.com/api/realtime",
+				undefined,
+			);
+		});
+
+		it("rewrites relative /api/realtime against the server (review fix)", () => {
+			const { env, origWebSocket, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			const WS = env.WebSocket as unknown as WsCtor;
+			new WS("/api/realtime");
 			expect(origWebSocket).toHaveBeenCalledWith(
 				"wss://chat.example.com/api/realtime",
 				undefined,
@@ -294,7 +315,7 @@ describe("solander-mobile-runtime", () => {
 
 		it("keeps the WebSocket prototype chain and ready-state constants", () => {
 			const { env } = createRuntimeEnv();
-			const WS = env.WebSocket as unknown as typeof WebSocket;
+			const WS = env.WebSocket as unknown as WsCtor;
 			expect(WS.CONNECTING).toBe(0);
 			expect(WS.OPEN).toBe(1);
 			const ws = new WS("wss://chat.example.com/api/realtime");
@@ -308,7 +329,7 @@ describe("solander-mobile-runtime", () => {
 			(env as any).__SOLANDER_NOTIFICATION_BRIDGE__ = { handleRealtimeFrame };
 			(env as any).__SOLANDER_FRAME_DECODER__ = (data: unknown) =>
 				data === "decodable" ? { type: "notification_created", notificationId: "n-1" } : null;
-			const WS = env.WebSocket as unknown as typeof WebSocket;
+			const WS = env.WebSocket as unknown as WsCtor;
 			const ws: any = new WS("capacitor://localhost/api/realtime");
 			ws.dispatchMessage("decodable");
 			ws.dispatchMessage("garbage");
@@ -372,7 +393,7 @@ describe("solander-mobile-runtime", () => {
 			loc.prototype.href =
 				"https://server.example/oauth/authorize?redirect_uri=https%3A%2F%2Flocalhost%2Fservers%2Fcallback&client_id=x";
 			expect(startOAuthFlow).toHaveBeenCalledTimes(1);
-			const [url] = startOAuthFlow.mock.calls[0];
+			const [url] = startOAuthFlow.mock.calls[0]!;
 			const parsed = new URL(url);
 			expect(parsed.searchParams.get("redirect_uri")).toBe("solander://callback");
 			expect(parsed.searchParams.get("client_id")).toBe("x");
@@ -393,10 +414,22 @@ describe("solander-mobile-runtime", () => {
 			expect(startOAuthFlow).not.toHaveBeenCalled();
 		});
 
+		it("passes non-authorize external navigations through untouched (review fix)", () => {
+			const { env, startOAuthFlow } = createRuntimeEnvWithOAuth();
+			const loc = env.Location as any;
+			// A help link or external content link must NOT be intercepted —
+			// the href setter falls through to the original, so the value
+			// actually changes.
+			loc.prototype.href = "https://docs.example.com/help";
+			loc.prototype.assign("https://docs.example.com/help");
+			expect(startOAuthFlow).not.toHaveBeenCalled();
+			expect(loc.prototype.href).toBe("https://docs.example.com/help");
+		});
+
 		it("rewrites redirect_uri inside the /oauth/token POST body (form-urlencoded)", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			const body =
 				"code=c1&redirect_uri=" +
 				encodeURIComponent("https://localhost/servers/callback");
@@ -413,7 +446,7 @@ describe("solander-mobile-runtime", () => {
 		it("rewrites redirect_uri inside the /oauth/token POST body (JSON)", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("https://chat.example.com/oauth/token", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -426,7 +459,7 @@ describe("solander-mobile-runtime", () => {
 
 		it("does not touch non-oauth POST bodies", async () => {
 			const { env, origFetch } = createRuntimeEnv();
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			const body = JSON.stringify({ message: "hi" });
 			await fetcher("https://chat.example.com/api/rooms/send", {
 				method: "POST",
@@ -448,7 +481,7 @@ describe("solander-mobile-runtime", () => {
 					headers: { "content-type": "application/json" },
 				}),
 			);
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("https://chat.example.com/oauth/token", {
 				method: "POST",
 				body: "code=c1",
@@ -470,7 +503,7 @@ describe("solander-mobile-runtime", () => {
 					headers: { "content-type": "application/json" },
 				}),
 			);
-			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("https://chat.example.com/oauth/token", {
 				method: "POST",
 				body: "code=c1",

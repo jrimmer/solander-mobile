@@ -54,6 +54,28 @@ function waitForRuntime(timeoutMs = 3000): Promise<void> {
 function showDiagnostic(message: string) {
 	console.error(TAG, "runtime diagnostic:", message);
 	try {
+		// The guard runs from an injected <head> script — the parser may not
+		// have reached <body> when this fires (review fix: the failure path
+		// must not silently skip its own error UI).
+		if (!document.body) {
+			const waitForBody = () => {
+				if (document.body) {
+					renderDiagnostic(message);
+				} else {
+					setTimeout(waitForBody, 50);
+				}
+			};
+			waitForBody();
+			return;
+		}
+		renderDiagnostic(message);
+	} catch (e) {
+		console.error(TAG, "failed to render diagnostic:", e);
+	}
+}
+
+function renderDiagnostic(message: string) {
+	try {
 		const overlay = document.createElement("div");
 		overlay.style.cssText = [
 			"position:fixed",
