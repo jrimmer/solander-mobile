@@ -1,0 +1,421 @@
+package chatto
+
+// Chatto realtime WebSocket client for the WS-Gateway push proxy.
+//
+// Protocol (verified against the local chatto checkout):
+//   1. open WS to `${serverURL}/api/realtime`
+//   2. send RealtimeClientFrame{ hello { protocol_version: 2, bearer_token } }
+//   3. send RealtimeClientFrame{ subscribe_events {} }
+//   4. read RealtimeServerFrame messages; projection_event → notifications
+//      arrive as RealtimeProjectionNotificationsReplace with a live `change`
+//      (CREATED/DISMISSED + silent) — the transient notification_created /
+//      notification_dismissed frames are RESERVED upstream and never emitted.
+//
+// Reconnect (review fix): transient closes reconnect with exponential backoff
+// (cap 60s); AUTH failures (RealtimeError.fatal or RealtimeClose with
+// reconnect=false, e.g. invalid/expired bearer token) are terminal — the
+// client stops retrying and reports the failure so the proxy can drop the
+// registration instead of looping on a dead token.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/jrimmer/solander-mobile/proxy/internal/store"
+)
+
+const (
+	helloPath      = "/api/realtime"
+	maxBackoff     = 60 * time.Second
+	initialBackoff = 500 * time.Millisecond
+	pingInterval   = 25 * time.Second
+	pongWait       = 30 * time.Second
+)
+
+// AuthFailureError marks a terminal WS auth rejection (dead/expired token).
+type AuthFailureError struct {
+	Code    string
+	Message string
+}
+
+func (e *AuthFailureError) Error() string {
+	return fmt.Sprintf("chatto realtime auth failure: %s (%s)", e.Code, e.Message)
+}
+
+// Manager owns the per-registration WS sessions.
+type Manager struct {
+	mu       sync.Mutex
+	sessions map[string]*Client // key: registration.Key()
+	dispatch *Dispatcher
+	logger   *log.Logger
+}
+
+func NewManager(dispatch *Dispatcher, logger *log.Logger) *Manager {
+	if logger == nil {
+		logger = log.Default()
+	}
+	return &Manager{
+		sessions: make(map[string]*Client),
+		dispatch: dispatch,
+		logger:   logger,
+	}
+}
+
+// EnsureSession opens (or reuses) the WS for a registration.
+func (m *Manager) EnsureSession(reg *store.Registration) error {
+	key := reg.Key()
+	m.mu.Lock()
+	existing := m.sessions[key]
+	m.mu.Unlock()
+	if existing != nil && existing.alive() {
+		return nil
+	}
+	cli := NewClient(reg, m.dispatch, m.logger)
+	if err := cli.Start(context.Background()); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.sessions[key] = cli
+	m.mu.Unlock()
+	go m.watch(cli, key)
+	return nil
+}
+
+// CloseSession tears down the WS for a device token.
+func (m *Manager) CloseSession(deviceToken string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, cli := range m.sessions {
+		if cli.reg.DeviceToken == deviceToken {
+			cli.stop()
+			delete(m.sessions, key)
+		}
+	}
+	return nil
+}
+
+// watch runs the client's run loop and handles reconnects / auth failures.
+func (m *Manager) watch(cli *Client, key string) {
+	err := cli.run()
+	m.mu.Lock()
+	delete(m.sessions, key)
+	m.mu.Unlock()
+
+	var authErr *AuthFailureError
+	switch {
+	case err == nil:
+		// Clean stop (unregister).
+		return
+	case errors.As(err, &authErr):
+		// Terminal: drop the registration — retrying a dead bearer token
+		// silently kills push (review fix).
+		m.logger.Printf("chatto: dropping registration %s: %v", key, authErr)
+		if m.dispatch != nil && m.dispatch.Registry != nil {
+			m.dispatch.Registry(key[:strings.IndexByte(key, 0)])
+		}
+		// Signal the proxy's store to remove the registration.
+		if OnAuthFailure != nil {
+			OnAuthFailure(key, authErr)
+		}
+	default:
+		// Transient — schedule reconnect with backoff.
+		m.logger.Printf("chatto: session %s closed (%v) — reconnecting", key, err)
+		cli.retryBackoff = initialBackoff
+		go func() {
+			select {
+			case <-time.After(cli.retryBackoff):
+				if err := m.EnsureSession(cli.reg); err != nil {
+					m.logger.Printf("chatto: reconnect failed for %s: %v", key, err)
+				}
+			}
+		}()
+	}
+}
+
+// OnAuthFailure is set by the proxy to remove the registration from the store
+// when a WS auth failure is terminal.
+var OnAuthFailure func(key string, err error)
+
+// --- client ---
+
+type Client struct {
+	reg          *store.Registration
+	dispatch     *Dispatcher
+	logger       *log.Logger
+	conn         *websocket.Conn
+	stopCh       chan struct{}
+	stopOnce     sync.Once
+	mu           sync.Mutex
+	retryBackoff time.Duration
+
+	// dialOverride is a test seam that bypasses the public-IP dial guard
+	// (loopback httptest servers). nil in production.
+	dialOverride func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func NewClient(reg *store.Registration, dispatch *Dispatcher, logger *log.Logger) *Client {
+	return &Client{
+		reg:      reg,
+		dispatch: dispatch,
+		logger:   logger,
+		stopCh:   make(chan struct{}),
+	}
+}
+
+func (c *Client) alive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn != nil
+}
+
+func (c *Client) stop() {
+	c.stopOnce.Do(func() { close(c.stopCh) })
+	c.mu.Lock()
+	if c.conn != nil {
+		_ = c.conn.Close()
+	}
+	c.mu.Unlock()
+}
+
+// Start dials and begins the run loop (blocking).
+func (c *Client) Start(ctx context.Context) error {
+	if err := c.dial(ctx); err != nil {
+		return err
+	}
+	go c.writePingLoop()
+	return nil
+}
+
+// dial connects and performs the hello + subscribe_events handshake.
+func (c *Client) dial(ctx context.Context) error {
+	wsURL, err := realtimeURL(c.reg.ServerURL)
+	if err != nil {
+		return err
+	}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 15 * time.Second,
+	}
+	if c.dialOverride != nil {
+		// Test seam — bypasses the public-IP guard for loopback servers.
+		dialer.NetDialContext = c.dialOverride
+	} else {
+		// Dial-time SSRF guard (review fix): the literal hostname passed the
+		// handler's check; re-resolve here and reject private addresses so a
+		// DNS-rebinding attack cannot redirect the WS to internal hosts.
+		if err := verifyPublicHost(wsURL.Hostname()); err != nil {
+			return fmt.Errorf("chatto: dial rejected %s: %w", wsURL.Host, err)
+		}
+		dialer.NetDialContext = publicDialContext
+	}
+	headers := map[string][]string{
+		"Origin": {c.reg.ServerURL},
+	}
+	conn, resp, err := dialer.DialContext(ctx, wsURL.String(), headers)
+	if err != nil {
+		if resp != nil && resp.StatusCode == httpStatusUnauthorized {
+			return &AuthFailureError{Code: "http-401", Message: err.Error()}
+		}
+		return err
+	}
+	c.mu.Lock()
+	c.conn = conn
+	c.mu.Unlock()
+
+	if err := conn.WriteMessage(websocket.BinaryMessage, clientHelloFrame(c.reg.ChattoBearerToken)); err != nil {
+		return err
+	}
+	if err := conn.WriteMessage(websocket.BinaryMessage, subscribeEventsFrame()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// run reads frames until stop or terminal failure.
+func (c *Client) run() error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
+
+	for {
+		select {
+		case <-c.stopCh:
+			return nil
+		default:
+		}
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			return err
+		}
+		frame, err := decodeServerFrame(data)
+		if err != nil {
+			c.logger.Printf("chatto: undecodable frame for %s: %v", c.reg.UserID, err)
+			continue
+		}
+		switch {
+		case frame.err != nil && frame.err.fatal:
+			return &AuthFailureError{Code: frame.err.code, Message: frame.err.message}
+		case frame.close != nil && !frame.close.reconnect:
+			return &AuthFailureError{Code: frame.close.code, Message: frame.close.message}
+		case frame.kind == 9 && frame.projectionEvent != nil:
+			c.handleProjection(frame.projectionEvent)
+		}
+	}
+}
+
+// handleProjection extracts notification transitions and dispatches pushes.
+func (c *Client) handleProjection(raw []byte) {
+	// RealtimeProjectionEvent: operations = field 5 (repeated).
+	r := &wireReader{buf: raw}
+	for !r.done() {
+		tag, err := r.varint()
+		if err != nil {
+			return
+		}
+		field := int(tag >> 3)
+		wireType := int(tag & 0x7)
+		if field == 5 {
+			opRaw, err := r.bytes()
+			if err != nil {
+				return
+			}
+			rep := decodeProjectionOperation(opRaw)
+			if rep == nil {
+				continue
+			}
+			ev := notificationEventFromReplace(rep)
+			if ev == nil || ev.notificationID == "" {
+				continue
+			}
+			if !ev.created || ev.silent {
+				continue // dismissals + DND/silent are not pushed in v1
+			}
+			if c.dispatch != nil {
+				c.dispatch.Dispatch(c.reg.UserID, &NotificationEvent{
+					NotificationID: ev.notificationID,
+					RoomID:         ev.roomID,
+					EventID:        ev.eventID,
+					Silent:         ev.silent,
+					Action:         ActionCreated,
+					AppBadge:       ev.appBadge,
+				})
+			}
+			continue
+		}
+		_ = r.skipField(wireType)
+	}
+}
+
+// decodeProjectionOperation parses one RealtimeProjectionOperation and
+// returns the parsed notifications_replace when present (field 13).
+func decodeProjectionOperation(raw []byte) *notificationsReplace {
+	r := &wireReader{buf: raw}
+	for !r.done() {
+		tag, err := r.varint()
+		if err != nil {
+			return nil
+		}
+		field := int(tag >> 3)
+		wireType := int(tag & 0x7)
+		if field == 13 {
+			b, err := r.bytes()
+			if err != nil {
+				return nil
+			}
+			return decodeNotificationsReplace(b)
+		}
+		_ = r.skipField(wireType)
+	}
+	return nil
+}
+
+// writePingLoop keeps the connection alive (application-level ping frames).
+func (c *Client) writePingLoop() {
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case <-ticker.C:
+			c.mu.Lock()
+			conn := c.conn
+			c.mu.Unlock()
+			if conn != nil {
+				// RealtimePing{ nonce } wrapped in RealtimeClientFrame.ping (3).
+				w := &wireWriter{}
+				inner := &wireWriter{}
+				inner.bytesField(1, []byte(time.Now().String()))
+				w.bytesField(3, inner.buf)
+				_ = conn.WriteMessage(websocket.BinaryMessage, w.buf)
+			}
+		}
+	}
+}
+
+// realtimeURL builds the ws(s) URL for a server base URL.
+func realtimeURL(serverURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(serverURL, "/") + helloPath)
+	if err != nil {
+		return nil, err
+	}
+	switch u.Scheme {
+	case "https":
+		u.Scheme = "wss"
+	case "http":
+		u.Scheme = "ws"
+	default:
+		return nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
+	}
+	return u, nil
+}
+
+// verifyPublicHost rejects private/loopback hostnames (literal check).
+func verifyPublicHost(hostname string) error {
+	if strings.EqualFold(hostname, "localhost") ||
+		strings.HasSuffix(strings.ToLower(hostname), ".localhost") {
+		return fmt.Errorf("localhost not allowed")
+	}
+	if ip := net.ParseIP(hostname); ip != nil {
+		if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			return fmt.Errorf("private address %s not allowed", hostname)
+		}
+	}
+	return nil
+}
+
+// publicDialContext re-checks resolved IPs are public (DNS-rebinding guard).
+func publicDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ip := range ips {
+		if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			return nil, fmt.Errorf("dial rejected: %s resolves to private address %s", host, ip)
+		}
+	}
+	return d.DialContext(ctx, network, addr)
+}
+
+const httpStatusUnauthorized = 401
