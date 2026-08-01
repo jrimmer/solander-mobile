@@ -12,9 +12,13 @@ import {
 	getBearerToken,
 	setBearerToken,
 	clearBearerToken,
+	getProxyApiKey,
+	setProxyApiKey,
+	clearProxyApiKey,
 	setSecureStorageProvider,
 	SERVER_URL_KEY,
 	PROXY_URL_KEY,
+	PROXY_API_KEY,
 	BEARER_TOKEN_KEY,
 } from "./config";
 
@@ -110,6 +114,17 @@ describe("bearer token (SecureStorage only)", () => {
 		expect(await getBearerToken()).toBe("secret-token");
 		await clearBearerToken();
 		expect(store.has(BEARER_TOKEN_KEY)).toBe(false);
+	});
+});
+
+describe("proxy API key (SecureStorage only)", () => {
+	it("persists, reads, and clears without mirroring to localStorage", async () => {
+		await setProxyApiKey("secret-key");
+		expect(store.get(PROXY_API_KEY)).toBe("secret-key");
+		expect(localStorage.getItem(PROXY_API_KEY)).toBeNull();
+		expect(await getProxyApiKey()).toBe("secret-key");
+		await clearProxyApiKey();
+		expect(store.has(PROXY_API_KEY)).toBe(false);
 	});
 });
 

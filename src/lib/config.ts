@@ -17,6 +17,7 @@
 
 export const SERVER_URL_KEY = "solander-server-url";
 export const PROXY_URL_KEY = "solander-proxy-url";
+export const PROXY_API_KEY = "solander-proxy-api-key";
 export const BEARER_TOKEN_KEY = "solander-bearer-token";
 
 export interface SecureStorageProvider {
@@ -88,6 +89,24 @@ export async function setProxyUrl(url: string): Promise<void> {
 
 export async function clearProxyUrl(): Promise<void> {
 	await getSecureStorage().remove(PROXY_URL_KEY);
+}
+
+// --- Proxy API key (SecureStorage only) ---
+// The WS-Gateway registration API is gated by PROXY_API_KEY on the server;
+// the app stores its copy here (never mirrored to localStorage). Per-user
+// proxy credentials are the documented follow-up (plan U9 review).
+
+export async function getProxyApiKey(): Promise<string | null> {
+	const { value } = await getSecureStorage().get(PROXY_API_KEY);
+	return value ?? null;
+}
+
+export async function setProxyApiKey(key: string): Promise<void> {
+	await getSecureStorage().set(PROXY_API_KEY, key);
+}
+
+export async function clearProxyApiKey(): Promise<void> {
+	await getSecureStorage().remove(PROXY_API_KEY);
 }
 
 // --- Bearer token (SecureStorage only) ---

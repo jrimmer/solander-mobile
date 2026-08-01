@@ -281,6 +281,7 @@ declare global {
 					.json()
 					.then((json: { access_token?: unknown }) => {
 						if (json && typeof json.access_token === "string") {
+							const token = json.access_token;
 							const capacitor = (globalThis as Record<string, unknown>)
 								.Capacitor as
 								| { Plugins?: Record<string, unknown> }
@@ -290,7 +291,16 @@ declare global {
 								| undefined;
 							if (storage && typeof storage.set === "function") {
 								storage
-									.set("solander-bearer-token", json.access_token)
+									.set("solander-bearer-token", token)
+									.then(() => {
+										// Sign-in signal / token-refresh signal (U11):
+										// re-register the proxy credential.
+										const bridge = (globalThis as Record<string, unknown>)
+											.__SOLANDER_PUSH_BRIDGE__ as
+											| { onBearerToken?: (t: string) => void }
+											| undefined;
+										bridge?.onBearerToken?.(token);
+									})
 									.catch((e) =>
 										console.warn(TAG, "token store failed:", e),
 									);
