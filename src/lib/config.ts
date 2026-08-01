@@ -29,7 +29,9 @@ export interface SecureStorageProvider {
 let providerOverride: SecureStorageProvider | null = null;
 
 /** Test hook: inject a fake SecureStorage provider. */
-export function setSecureStorageProvider(provider: SecureStorageProvider | null) {
+export function setSecureStorageProvider(
+	provider: SecureStorageProvider | null,
+) {
 	providerOverride = provider;
 }
 
@@ -42,7 +44,9 @@ function getSecureStorage(): SecureStorageProvider {
 		| SecureStorageProvider
 		| undefined;
 	if (!plugin || typeof plugin.get !== "function") {
-		throw new Error("SecureStorage plugin unavailable (Capacitor.Plugins.SecureStorage)");
+		throw new Error(
+			"SecureStorage plugin unavailable (Capacitor.Plugins.SecureStorage)",
+		);
 	}
 	return plugin;
 }
@@ -116,8 +120,9 @@ export async function clearProxyApiKey(): Promise<void> {
 // cleartext. A dev override (globalThis.__SOLANDER_ALLOW_INSECURE_URLS__)
 // exists for local testing against http:// servers.
 function enforceHttps(url: string, label: string): void {
-	const allowInsecure = (globalThis as Record<string, unknown>)
-		.__SOLANDER_ALLOW_INSECURE_URLS__ === true;
+	const allowInsecure =
+		(globalThis as Record<string, unknown>).__SOLANDER_ALLOW_INSECURE_URLS__ ===
+		true;
 	if (allowInsecure) return;
 	if (!/^https:\/\//.test(url)) {
 		throw new Error(`${label} must use https://`);

@@ -233,8 +233,9 @@ func buildNotificationsReplace(t *testing.T, notifID, roomID, eventID string, si
 
 // buildProjectionFrame wraps the notifications_replace in a full server frame:
 // RealtimeServerFrame.projection_event(9) →
-//   RealtimeProjectionEvent.operations(5) →
-//     RealtimeProjectionOperation.notifications_replace(13).
+//
+//	RealtimeProjectionEvent.operations(5) →
+//	  RealtimeProjectionOperation.notifications_replace(13).
 func buildProjectionFrame(t *testing.T) []byte {
 	t.Helper()
 	roomSummary := &wireWriter{}
@@ -266,6 +267,7 @@ func buildProjectionFrame(t *testing.T) []byte {
 	frame.bytesField(9, proj.buf)
 	return frame.buf
 }
+
 // TestIdentityBinding verifies the viewer_upsert identity check: a projection
 // carrying a viewer_upsert whose authenticated user differs from the claimed
 // registration userID is treated as a terminal auth failure.

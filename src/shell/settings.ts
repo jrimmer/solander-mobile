@@ -15,8 +15,12 @@ import {
 	clearServerUrl,
 } from "../lib/config";
 
-const proxyInput = document.getElementById("proxy-url") as HTMLInputElement | null;
-const keyInput = document.getElementById("proxy-api-key") as HTMLInputElement | null;
+const proxyInput = document.getElementById(
+	"proxy-url",
+) as HTMLInputElement | null;
+const keyInput = document.getElementById(
+	"proxy-api-key",
+) as HTMLInputElement | null;
 const form = document.getElementById("settings-form") as HTMLFormElement | null;
 const errorEl = document.getElementById("error") as HTMLDivElement | null;
 const statusEl = document.getElementById("status") as HTMLDivElement | null;
@@ -58,7 +62,9 @@ if (form) {
 		if (!proxyInput) return;
 		const raw = proxyInput.value.trim();
 		if (!raw) {
-			showError("Enter a proxy URL to enable push, or clear the field to disable it.");
+			showError(
+				"Enter a proxy URL to enable push, or clear the field to disable it.",
+			);
 			return;
 		}
 		let parsed: URL;

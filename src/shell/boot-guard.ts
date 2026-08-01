@@ -26,11 +26,13 @@ function getSolanderGlobal(): {
 	runtimeReady?: boolean;
 	runtimeError?: string | null;
 } | null {
-	return ((globalThis as Record<string, unknown>).__SOLANDER_MOBILE__ as {
-		mobile?: boolean;
-		runtimeReady?: boolean;
-		runtimeError?: string | null;
-	}) ?? null;
+	return (
+		((globalThis as Record<string, unknown>).__SOLANDER_MOBILE__ as {
+			mobile?: boolean;
+			runtimeReady?: boolean;
+			runtimeError?: string | null;
+		}) ?? null
+	);
 }
 
 function waitForRuntime(timeoutMs = 3000): Promise<void> {
@@ -95,14 +97,17 @@ function renderDiagnostic(message: string) {
 		title.style.cssText = "font-size:20px;margin-bottom:12px";
 		const body = document.createElement("p");
 		body.textContent = message;
-		body.style.cssText = "font-size:14px;color:#a0a0b0;margin-bottom:20px;word-break:break-word";
+		body.style.cssText =
+			"font-size:14px;color:#a0a0b0;margin-bottom:20px;word-break:break-word";
 		const retry = document.createElement("button");
 		retry.textContent = "Retry";
-		retry.style.cssText = "padding:10px 16px;margin:4px;border:none;border-radius:8px;background:#4a90d9;color:#fff;font-size:14px;min-height:44px";
+		retry.style.cssText =
+			"padding:10px 16px;margin:4px;border:none;border-radius:8px;background:#4a90d9;color:#fff;font-size:14px;min-height:44px";
 		retry.addEventListener("click", () => window.location.reload());
 		const changeServer = document.createElement("button");
 		changeServer.textContent = "Change server";
-		changeServer.style.cssText = "padding:10px 16px;margin:4px;border:1px solid #2a2a4e;border-radius:8px;background:transparent;color:#c0c0d0;font-size:14px;min-height:44px";
+		changeServer.style.cssText =
+			"padding:10px 16px;margin:4px;border:1px solid #2a2a4e;border-radius:8px;background:transparent;color:#c0c0d0;font-size:14px;min-height:44px";
 		changeServer.addEventListener("click", () =>
 			window.location.replace("server-picker.html"),
 		);

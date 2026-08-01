@@ -48,9 +48,11 @@ function getLocalNotifications(): LocalNotificationsPlugin | null {
 	const capacitor = (globalThis as Record<string, unknown>).Capacitor as
 		| { Plugins?: Record<string, unknown> }
 		| undefined;
-	return (capacitor?.Plugins?.LocalNotifications as
-		| LocalNotificationsPlugin
-		| undefined) ?? null;
+	return (
+		(capacitor?.Plugins?.LocalNotifications as
+			| LocalNotificationsPlugin
+			| undefined) ?? null
+	);
 }
 
 /**
@@ -189,7 +191,9 @@ export async function cancelLocalNotification(
 	}
 	const plugin = getLocalNotifications();
 	if (!plugin) return;
-	await plugin.cancel({ notifications: [{ id: id ?? numericId(notificationId) }] });
+	await plugin.cancel({
+		notifications: [{ id: id ?? numericId(notificationId) }],
+	});
 }
 
 /** Handle a decoded realtime frame (notification_created / notification_dismissed). */
@@ -270,8 +274,9 @@ export function registerNotificationBridge(): void {
 		handleRealtimeFrame: (frame: RealtimeNotificationFrame) =>
 			handleRealtimeFrame(frame),
 		requestPermission: () => requestNotificationPermission(),
-		handleForegroundPush: (payload: Parameters<typeof handleForegroundPush>[0]) =>
-			handleForegroundPush(payload),
+		handleForegroundPush: (
+			payload: Parameters<typeof handleForegroundPush>[0],
+		) => handleForegroundPush(payload),
 	};
 	const plugin = getLocalNotifications();
 	if (plugin && typeof plugin.addListener === "function") {
@@ -285,4 +290,3 @@ export function registerNotificationBridge(): void {
 			});
 	}
 }
-

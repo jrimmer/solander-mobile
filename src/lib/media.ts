@@ -14,10 +14,7 @@
  * capacitor.config.ts.
  */
 
-export type PlatformCapability =
-	| "supported"
-	| "unsupported"
-	| "not-permitted";
+export type PlatformCapability = "supported" | "unsupported" | "not-permitted";
 
 export interface MediaPlatform {
 	/** Whether this platform can run WebRTC in v1 (always false today). */

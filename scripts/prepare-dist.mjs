@@ -100,7 +100,9 @@ if (hasVendor) {
 				injectionScript +
 				spaHtml.slice(firstScript);
 			writeFileSync(distIndex, spaHtml, "utf-8");
-			console.log("[prepare-dist] Injected boot guard + runtime into index.html.");
+			console.log(
+				"[prepare-dist] Injected boot guard + runtime into index.html.",
+			);
 		} else {
 			console.warn(
 				"[prepare-dist] No <script> tag in index.html — injection skipped.",

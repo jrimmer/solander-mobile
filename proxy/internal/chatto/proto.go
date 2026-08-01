@@ -312,18 +312,18 @@ type notificationEvent struct {
 
 // notificationsReplace is the parsed RealtimeProjectionNotificationsReplace.
 type notificationsReplace struct {
-	changeAction  int    // 1=CREATED 2=DISMISSED 0=unspecified
+	changeAction   int // 1=CREATED 2=DISMISSED 0=unspecified
 	notificationID string
-	silent        bool
+	silent         bool
 	// page notifications: id + kind (room/event extraction)
-	items    []notificationItem
+	items      []notificationItem
 	roomCounts int // summed badge from room_counts
 }
 
 type notificationItem struct {
-	id     string
-	kind   int // 10=direct_message 11=mention 12=reply 13=room_message
-	roomID string
+	id      string
+	kind    int // 10=direct_message 11=mention 12=reply 13=room_message
+	roomID  string
 	eventID string
 }
 
@@ -545,6 +545,7 @@ func notificationEventFromReplace(n *notificationsReplace) *notificationEvent {
 	}
 	return ev
 }
+
 // decodeViewerUserID extracts the authenticated user id from a
 // RealtimeProjectionOperation.viewer_upsert (field 3):
 //

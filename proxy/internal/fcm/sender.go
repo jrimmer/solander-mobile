@@ -42,22 +42,22 @@ import (
 // ServiceAccount is the subset of the Firebase service-account JSON used to
 // mint access tokens.
 type ServiceAccount struct {
-	ProjectID     string `json:"project_id"`
-	ClientEmail   string `json:"client_email"`
-	PrivateKey    string `json:"private_key"`
-	TokenURI      string `json:"token_uri"`
+	ProjectID   string `json:"project_id"`
+	ClientEmail string `json:"client_email"`
+	PrivateKey  string `json:"private_key"`
+	TokenURI    string `json:"token_uri"`
 }
 
 const defaultTokenURI = "https://oauth2.googleapis.com/token"
 
 // Sender sends FCM v1 push messages.
 type Sender struct {
-	http       *http.Client
-	projectID  string
-	sa         *ServiceAccount
-	mu         sync.Mutex
-	accessTok  string
-	accessExp  time.Time
+	http      *http.Client
+	projectID string
+	sa        *ServiceAccount
+	mu        sync.Mutex
+	accessTok string
+	accessExp time.Time
 }
 
 // NewSender loads the service account from path (FCM_CREDENTIALS_PATH).
@@ -222,11 +222,11 @@ type fcmMessage struct {
 }
 
 type fcmMessageBody struct {
-	Token        string           `json:"token"`
-	Notification *fcmNotification `json:"notification,omitempty"`
+	Token        string            `json:"token"`
+	Notification *fcmNotification  `json:"notification,omitempty"`
 	Data         map[string]string `json:"data,omitempty"`
-	Android      *fcmAndroid      `json:"android,omitempty"`
-	APNs         *fcmAPNs         `json:"apns,omitempty"`
+	Android      *fcmAndroid       `json:"android,omitempty"`
+	APNs         *fcmAPNs          `json:"apns,omitempty"`
 }
 
 type fcmNotification struct {

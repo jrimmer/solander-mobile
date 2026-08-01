@@ -14,7 +14,7 @@ import (
 // registration before registering the new one (cross-server aggregation is
 // deferred).
 type Store struct {
-	mu   sync.RWMutex
+	mu    sync.RWMutex
 	byKey map[string]*Registration
 }
 

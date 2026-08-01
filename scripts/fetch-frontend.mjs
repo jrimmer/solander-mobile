@@ -51,7 +51,9 @@ if (offlineSource) {
 	);
 	const src = resolve(offlineSource);
 	if (!existsSync(src)) {
-		console.error(`[fetch-frontend] SOLANDER_FRONTEND_SOURCE not found: ${src}`);
+		console.error(
+			`[fetch-frontend] SOLANDER_FRONTEND_SOURCE not found: ${src}`,
+		);
 		process.exit(1);
 	}
 	if (existsSync(VENDOR_DIR)) {

@@ -221,21 +221,23 @@ export function registerOAuthBridge(opts?: {
 	};
 	const app = getAppPlugin();
 	if (app && typeof app.addListener === "function") {
-		app.addListener("appUrlOpen", (event) => {
-			const params = parseOAuthCallback(event.url);
-			if (params) {
-				// State validation: forged callbacks (scheme hijack) are dropped
-				// before they can reach the SPA's token exchange.
-				if (!validateOAuthState(params.state)) {
-					console.warn("oauth: callback state mismatch — dropping deep link");
-					clearFlowState();
-					return;
+		app
+			.addListener("appUrlOpen", (event) => {
+				const params = parseOAuthCallback(event.url);
+				if (params) {
+					// State validation: forged callbacks (scheme hijack) are dropped
+					// before they can reach the SPA's token exchange.
+					if (!validateOAuthState(params.state)) {
+						console.warn("oauth: callback state mismatch — dropping deep link");
+						clearFlowState();
+						return;
+					}
+					disarmCallbackTimeout();
+					routeOAuthCallback(params);
 				}
-				disarmCallbackTimeout();
-				routeOAuthCallback(params);
-			}
-		}).catch((e) => {
-			console.warn("oauth: appUrlOpen listener failed:", e);
-		});
+			})
+			.catch((e) => {
+				console.warn("oauth: appUrlOpen listener failed:", e);
+			});
 	}
 }

@@ -14,7 +14,7 @@ const config: CapacitorConfig = {
 		CapacitorHttp: {
 			enabled: true,
 		},
-// Future WebRTC: CSP `media-src 'self' blob: mediastream:` allowance is
+		// Future WebRTC: CSP `media-src 'self' blob: mediastream:` allowance is
 		// intentionally NOT injected into the SPA's index.html in v1 — merging
 		// into SvelteKit's existing CSP meta is deferred to the LiveKit follow-up
 		// (a botched merge would break the app). Same for iOS usage descriptions

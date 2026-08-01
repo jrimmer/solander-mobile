@@ -75,7 +75,9 @@ if (existsSync(BOOT_GUARD_ENTRY)) {
 		entryPoints: [BOOT_GUARD_ENTRY],
 		outfile: BOOT_GUARD_OUT,
 	});
-	console.log("[build-runtime] Built .build/shell/boot-guard.js (IIFE) from TypeScript");
+	console.log(
+		"[build-runtime] Built .build/shell/boot-guard.js (IIFE) from TypeScript",
+	);
 } else {
 	console.warn(
 		"[build-runtime] boot-guard.ts not found — skipping boot-guard build.",
@@ -89,7 +91,9 @@ if (existsSync(PICKER_ENTRY)) {
 		format: "esm",
 		outfile: PICKER_OUT,
 	});
-	console.log("[build-runtime] Built .build/shell/server-picker.js (ESM) from TypeScript");
+	console.log(
+		"[build-runtime] Built .build/shell/server-picker.js (ESM) from TypeScript",
+	);
 } else {
 	console.warn(
 		"[build-runtime] server-picker.ts not found — skipping picker build.",
@@ -103,7 +107,9 @@ if (existsSync(SETTINGS_ENTRY)) {
 		format: "esm",
 		outfile: SETTINGS_OUT,
 	});
-	console.log("[build-runtime] Built .build/shell/settings.js (ESM) from TypeScript");
+	console.log(
+		"[build-runtime] Built .build/shell/settings.js (ESM) from TypeScript",
+	);
 } else {
 	console.warn(
 		"[build-runtime] settings.ts not found — skipping settings build.",

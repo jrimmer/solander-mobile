@@ -16,17 +16,17 @@
   },
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "^7.0.0",
-    "@capawesome/capacitor-badge": "^7.0.0",
-    "@capawesome/capacitor-oauth": "^7.0.0",
+    "@capacitor-community/generic-oauth2": "^7.1.0",
     "@capacitor/app": "^7.0.0",
-    "@capacitor/badge": "^7.0.0",
     "@capacitor/browser": "^7.0.0",
     "@capacitor/cli": "^7.0.0",
     "@capacitor/core": "^7.0.0",
     "@capacitor/local-notifications": "^7.0.0",
-    "@capacitor/push-notifications": "^7.0.0"
+    "@capacitor/push-notifications": "^7.0.0",
+    "@capawesome/capacitor-badge": "^7.0.0"
   },
   "devDependencies": {
+    "@types/node": "^26.1.2",
     "esbuild": "^0.21.5",
     "typescript": "^5.9.3",
     "vitest": "^1.6.1"

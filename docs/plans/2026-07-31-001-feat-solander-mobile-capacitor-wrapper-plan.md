@@ -229,10 +229,15 @@ README and store listing (U8/U12) and in any App Store Guideline 4.2 review resp
   adds a binary round-trip spike; if it fails, `application/proto` requests are
   re-routed through `CapacitorHttp.request()` with base64 + `responseType: arraybuffer`
   (see Risks).
-- **`@capawesome/capacitor-oauth` for sign-in.** Provides ASWebAuthenticationSession
-  (iOS) and Chrome Custom Tabs (Android) with PKCE support, giving a native SSO feel
-  and automatic return to the app without exposing a custom scheme to the user. Chosen
-  over the desktop's system-browser + deep-link approach for better mobile UX.
+- **OAuth via native session with system-browser fallback (v1).** The plan
+  originally chose `@capawesome/capacitor-oauth` for ASWebAuthenticationSession /
+  Chrome Custom Tabs — but that package is NOT published on npm (verified against
+  the registry with network available). v1 therefore ships the desktop-proven
+  fallback: `@capacitor/browser` + `appUrlOpen` deep-link routing (implemented in
+  `src/lib/oauth.ts`, callback state-validated). The plugin seam is
+  `@capacitor-community/generic-oauth2` (^7.1.0, the community Capacitor-7 OAuth
+  plugin) for the U4 spike against a real server; `oauth.ts`'s `openSession` is the
+  swap point.
 - **Capacitor SecureStorage/Keychain for all token storage in v1.** User decision (not
   the deferred-keychain approach used on desktop). App-side bearer tokens use secure
   storage from day one; the push proxy's per-user token store is an in-memory map in
@@ -260,8 +265,9 @@ README and store listing (U8/U12) and in any App Store Guideline 4.2 review resp
 - **Foreground notifications via `@capacitor/local-notifications` + badge via native.**
   Chatto's SPA calls `new Notification()` from the main thread for in-app notifications
   (the SW-based path is dead). Capacitor's local-notifications plugin handles this on
-  mobile; the badge is set via the native app badge API (`@capacitor/badge` — official —
-  or `@capawesome/capacitor-badge`).
+  mobile; the badge is set via the native app badge API
+  (`@capawesome/capacitor-badge` — note: the `@capacitor/badge` package referenced in
+  earlier drafts does NOT exist on npm; only the capawesome plugin is published).
 
 ---
 
@@ -536,9 +542,8 @@ architecture, adapted for Capacitor):
    `https://localhost/api/realtime` to `wss://server/api/realtime`; passthrough other
    URLs.
 5. **Badge bridge**: override `navigator.setAppBadge(count)` / `navigator.clearAppBadge()`
-   to call the native badge plugin (`@capacitor/badge` — official — or
-   `@capawesome/capacitor-badge`), so Chatto's own `isSupported()` check passes and its
-   badge logic drives the native badge directly.
+   to call the native badge plugin (`@capawesome/capacitor-badge`), so Chatto's own
+   `isSupported()` check passes and its badge logic drives the native badge directly.
 6. **Runtime-ready sentinel**: set `__SOLANDER_MOBILE__.runtimeReady = true` at the end.
 
 Unlike desktop, there is no OAuth navigation interception or deep-link polling in this

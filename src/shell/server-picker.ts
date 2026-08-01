@@ -17,7 +17,9 @@ const input = document.getElementById("server-url") as HTMLInputElement | null;
 const form = document.getElementById("server-form") as HTMLFormElement | null;
 const errorEl = document.getElementById("error") as HTMLDivElement | null;
 const spinner = document.getElementById("spinner") as HTMLDivElement | null;
-const submitBtn = document.getElementById("submit-btn") as HTMLButtonElement | null;
+const submitBtn = document.getElementById(
+	"submit-btn",
+) as HTMLButtonElement | null;
 
 function setLoading(loading: boolean) {
 	if (!submitBtn || !spinner || !input) return;
@@ -81,9 +83,7 @@ if (form) {
 			return;
 		}
 		if (parsed.protocol !== "https:") {
-			showError(
-				"HTTPS is required. Enter a server URL starting with https://",
-			);
+			showError("HTTPS is required. Enter a server URL starting with https://");
 			return;
 		}
 

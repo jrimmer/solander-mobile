@@ -140,7 +140,10 @@ describe("boot-guard", () => {
 	it("renders a diagnostic screen when the runtime reports an error", async () => {
 		const { env, replace } = createBootEnv({
 			serverUrl: "https://chat.example.com",
-			runtime: { runtimeReady: false, runtimeError: "SecureStorage read failed" },
+			runtime: {
+				runtimeReady: false,
+				runtimeError: "SecureStorage read failed",
+			},
 		});
 		await new Promise((r) => setTimeout(r, 0));
 		expect(replace).not.toHaveBeenCalled();

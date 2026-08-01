@@ -48,10 +48,10 @@ type Config struct {
 
 // Sender delivers APNs push notifications.
 type Sender struct {
-	cfg   Config
-	http  *http.Client
-	mu    sync.Mutex
-	token string
+	cfg      Config
+	http     *http.Client
+	mu       sync.Mutex
+	token    string
 	tokenExp time.Time
 }
 

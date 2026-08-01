@@ -42,7 +42,11 @@ type PushNotificationsPlugin = {
 	register: () => Promise<void>;
 	addListener: (
 		event: string,
-		cb: (e: { value?: string; data?: Record<string, unknown>; notification?: Record<string, unknown> }) => void,
+		cb: (e: {
+			value?: string;
+			data?: Record<string, unknown>;
+			notification?: Record<string, unknown>;
+		}) => void,
 	) => Promise<unknown>;
 };
 
@@ -50,9 +54,11 @@ function getPushPlugin(): PushNotificationsPlugin | null {
 	const capacitor = (globalThis as Record<string, unknown>).Capacitor as
 		| { Plugins?: Record<string, unknown>; getPlatform?: () => string }
 		| undefined;
-	return (capacitor?.Plugins?.PushNotifications as
-		| PushNotificationsPlugin
-		| undefined) ?? null;
+	return (
+		(capacitor?.Plugins?.PushNotifications as
+			| PushNotificationsPlugin
+			| undefined) ?? null
+	);
 }
 
 function getPlatform(): string {
@@ -74,13 +80,18 @@ export interface PushUser {
  * from the app's auth state (the SPA exposes it via the runtime bridge or
  * the caller supplies it).
  */
-export async function registerForPush(getUser: () => Promise<PushUser | null>): Promise<{
+export async function registerForPush(
+	getUser: () => Promise<PushUser | null>,
+): Promise<{
 	registered: boolean;
 	reason?: string;
 }> {
 	const plugin = getPushPlugin();
 	if (!plugin) {
-		return { registered: false, reason: "PushNotifications plugin unavailable" };
+		return {
+			registered: false,
+			reason: "PushNotifications plugin unavailable",
+		};
 	}
 
 	// Bearer token must already be in SecureStorage (U4 token-capture seam).
@@ -119,49 +130,63 @@ export function resetPushModule(): void {
  * Install the push plugin listeners: token registration/refresh, foreground
  * delivery, and tap deep-linking. Idempotent.
  */
-export function installPushListeners(getUser: () => Promise<PushUser | null>): void {
+export function installPushListeners(
+	getUser: () => Promise<PushUser | null>,
+): void {
 	const plugin = getPushPlugin();
 	if (!plugin || tokenListenerInstalled) return;
 	tokenListenerInstalled = true;
 
-	plugin.addListener("registration", async (event) => {
-		const token = event.value;
-		if (!token) return;
-		persistDeviceToken(token);
-		await postRegister(token, getUser);
-	}).catch((e) => {
-		console.warn("push: registration listener failed:", e);
-	});
+	plugin
+		.addListener("registration", async (event) => {
+			const token = event.value;
+			if (!token) return;
+			persistDeviceToken(token);
+			await postRegister(token, getUser);
+		})
+		.catch((e) => {
+			console.warn("push: registration listener failed:", e);
+		});
 
-	plugin.addListener("registrationError", (event) => {
-		console.warn("push: registration error:", event.data ?? event);
-	}).catch(() => {});
+	plugin
+		.addListener("registrationError", (event) => {
+			console.warn("push: registration error:", event.data ?? event);
+		})
+		.catch(() => {});
 
 	// Foreground push → U6 bridge (deduped against the realtime-WS path).
-	plugin.addListener("pushNotificationReceived", (event) => {
-		const data = event.data ?? {};
-		void handleForegroundPush({
-			notificationId: asString(data.notificationID),
-			title: asString(data.title),
-			body: asString(data.body),
-			roomId: asString(data.roomID),
-			eventId: asString(data.eventID),
+	plugin
+		.addListener("pushNotificationReceived", (event) => {
+			const data = event.data ?? {};
+			void handleForegroundPush({
+				notificationId: asString(data.notificationID),
+				title: asString(data.title),
+				body: asString(data.body),
+				roomId: asString(data.roomID),
+				eventId: asString(data.eventID),
+			});
+		})
+		.catch((e) => {
+			console.warn("push: foreground listener failed:", e);
 		});
-	}).catch((e) => {
-		console.warn("push: foreground listener failed:", e);
-	});
 
 	// Background/tap → shared pending-deep-link buffer (U6).
-	plugin.addListener("pushNotificationActionPerformed", (event) => {
-		const extra = event.notification?.data as Record<string, unknown> | undefined;
-		const roomId = asString(extra?.roomID ?? extra?.roomId);
-		const serverUrl = localStorage.getItem(SERVER_URL_KEY) ?? "";
-		if (roomId && serverUrl) {
-			bufferPendingDeepLink(`${serverUrl}/room/${encodeURIComponent(roomId)}`);
-		}
-	}).catch((e) => {
-		console.warn("push: tap listener failed:", e);
-	});
+	plugin
+		.addListener("pushNotificationActionPerformed", (event) => {
+			const extra = event.notification?.data as
+				| Record<string, unknown>
+				| undefined;
+			const roomId = asString(extra?.roomID ?? extra?.roomId);
+			const serverUrl = localStorage.getItem(SERVER_URL_KEY) ?? "";
+			if (roomId && serverUrl) {
+				bufferPendingDeepLink(
+					`${serverUrl}/room/${encodeURIComponent(roomId)}`,
+				);
+			}
+		})
+		.catch((e) => {
+			console.warn("push: tap listener failed:", e);
+		});
 }
 
 // Persist the device token so /unregister can send it later (review fix:
@@ -286,7 +311,9 @@ export async function signOut(): Promise<void> {
  * onBearerToken(token) from its U4 token-capture seam on sign-in and on every
  * token refresh — re-registering keeps the proxy's stored credential current.
  */
-export function registerPushBridge(getUser: () => Promise<PushUser | null>): void {
+export function registerPushBridge(
+	getUser: () => Promise<PushUser | null>,
+): void {
 	installPushListeners(getUser);
 	(globalThis as Record<string, unknown>).__SOLANDER_PUSH_BRIDGE__ = {
 		onBearerToken: (token: string) => {

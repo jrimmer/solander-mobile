@@ -31,14 +31,12 @@ const mockSessionStorage = {
 const requestPermissions = vi.fn().mockResolvedValue({ receive: "granted" });
 const register = vi.fn().mockResolvedValue(undefined);
 const listeners = new Map<string, Array<(e: any) => void>>();
-const addListener = vi.fn(
-	async (event: string, cb: (e: any) => void) => {
-		const list = listeners.get(event) ?? [];
-		list.push(cb);
-		listeners.set(event, list);
-		return 1;
-	},
-);
+const addListener = vi.fn(async (event: string, cb: (e: any) => void) => {
+	const list = listeners.get(event) ?? [];
+	list.push(cb);
+	listeners.set(event, list);
+	return 1;
+});
 
 const fetchMock = vi.fn();
 
@@ -86,7 +84,10 @@ afterEach(() => {
 	delete (globalThis as Record<string, unknown>).__SOLANDER_PUSH_BRIDGE__;
 });
 
-const getUser = async () => ({ userID: "user-1", serverURL: "https://chat.example.com" });
+const getUser = async () => ({
+	userID: "user-1",
+	serverURL: "https://chat.example.com",
+});
 
 describe("registerForPush", () => {
 	it("registers when permission is granted and a token arrives", async () => {
@@ -213,7 +214,8 @@ describe("unregisterForPush", () => {
 describe("signOut", () => {
 	it("unregisters, wipes tokens, and routes to the picker", async () => {
 		const replace = vi.fn();
-		vi.stubGlobal("window", { location: { replace } } as unknown as Window & typeof globalThis);
+		vi.stubGlobal("window", { location: { replace } } as unknown as Window &
+			typeof globalThis);
 		secureStore.set("solander-bearer-token", "tok-1");
 		secureStore.set("solander-server-url", "https://chat.example.com");
 		secureStore.set("solander-proxy-url", "https://proxy.example.com");

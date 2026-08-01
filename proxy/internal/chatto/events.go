@@ -39,8 +39,8 @@ func (f SenderFunc) Send(token string, ev *NotificationEvent) error {
 // Dispatcher fans out a notification event to the device registrations that
 // match the sender's platform.
 type Dispatcher struct {
-	FCM   Sender // Android
-	APNs  Sender // iOS
+	FCM  Sender // Android
+	APNs Sender // iOS
 	// Registry returns the device tokens for a user (injected by the proxy).
 	Registry func(userID string) []Device
 }

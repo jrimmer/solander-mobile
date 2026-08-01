@@ -31,8 +31,14 @@ interface RuntimeEnv {
 
 // Explicit callable/constructable types — vitest 4's Mock type is not
 // directly callable under strict TS.
-type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-type WsCtor = (new (url: string | URL, protocols?: string | string[]) => WebSocket) & {
+type Fetcher = (
+	input: RequestInfo | URL,
+	init?: RequestInit,
+) => Promise<Response>;
+type WsCtor = (new (
+	url: string | URL,
+	protocols?: string | string[],
+) => WebSocket) & {
 	CONNECTING: number;
 	OPEN: number;
 	CLOSING: number;
@@ -53,13 +59,11 @@ function createRuntimeEnv(): RuntimeEnv {
 		this.send = vi.fn();
 		this.close = vi.fn();
 		this.listeners = new Map<string, Array<(e: unknown) => void>>();
-		this.addEventListener = vi.fn(
-			(event: string, cb: (e: unknown) => void) => {
-				const list = this.listeners.get(event) ?? [];
-				list.push(cb);
-				this.listeners.set(event, list);
-			},
-		);
+		this.addEventListener = vi.fn((event: string, cb: (e: unknown) => void) => {
+			const list = this.listeners.get(event) ?? [];
+			list.push(cb);
+			this.listeners.set(event, list);
+		});
 		this.dispatchMessage = (data: unknown) => {
 			const handlers = this.listeners.get("message") ?? [];
 			handlers.forEach((h: (e: unknown) => void) => h({ data }));
@@ -261,7 +265,10 @@ describe("solander-mobile-runtime", () => {
 			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("//cdn.example.com/x.js");
 			await fetcher("blob:capacitor://localhost/uuid");
-			expect(origFetch).toHaveBeenCalledWith("//cdn.example.com/x.js", undefined);
+			expect(origFetch).toHaveBeenCalledWith(
+				"//cdn.example.com/x.js",
+				undefined,
+			);
 			expect(origFetch).toHaveBeenCalledWith(
 				"blob:capacitor://localhost/uuid",
 				undefined,
@@ -328,7 +335,9 @@ describe("solander-mobile-runtime", () => {
 			const handleRealtimeFrame = vi.fn();
 			(env as any).__SOLANDER_NOTIFICATION_BRIDGE__ = { handleRealtimeFrame };
 			(env as any).__SOLANDER_FRAME_DECODER__ = (data: unknown) =>
-				data === "decodable" ? { type: "notification_created", notificationId: "n-1" } : null;
+				data === "decodable"
+					? { type: "notification_created", notificationId: "n-1" }
+					: null;
 			const WS = env.WebSocket as unknown as WsCtor;
 			const ws: any = new WS("capacitor://localhost/api/realtime");
 			ws.dispatchMessage("decodable");
@@ -395,7 +404,9 @@ describe("solander-mobile-runtime", () => {
 			expect(startOAuthFlow).toHaveBeenCalledTimes(1);
 			const [url] = startOAuthFlow.mock.calls[0]!;
 			const parsed = new URL(url);
-			expect(parsed.searchParams.get("redirect_uri")).toBe("solander://callback");
+			expect(parsed.searchParams.get("redirect_uri")).toBe(
+				"solander://callback",
+			);
 			expect(parsed.searchParams.get("client_id")).toBe("x");
 		});
 
@@ -450,7 +461,10 @@ describe("solander-mobile-runtime", () => {
 			await fetcher("https://chat.example.com/oauth/token", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ code: "c1", redirect_uri: "https://localhost/servers/callback" }),
+				body: JSON.stringify({
+					code: "c1",
+					redirect_uri: "https://localhost/servers/callback",
+				}),
 			});
 			const [, init] = origFetch.mock.calls[0]!;
 			const parsed = JSON.parse(String(init.body));
@@ -474,7 +488,10 @@ describe("solander-mobile-runtime", () => {
 		it("persists access_token from a /oauth/token response to SecureStorage", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
-			const tokenJson = JSON.stringify({ access_token: "tok-123", token_type: "Bearer" });
+			const tokenJson = JSON.stringify({
+				access_token: "tok-123",
+				token_type: "Bearer",
+			});
 			origFetch.mockResolvedValueOnce(
 				new (globalThis.Response as any)(tokenJson, {
 					status: 200,
@@ -498,10 +515,13 @@ describe("solander-mobile-runtime", () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
 			origFetch.mockResolvedValueOnce(
-				new (globalThis.Response as any)(JSON.stringify({ error: "invalid_grant" }), {
-					status: 400,
-					headers: { "content-type": "application/json" },
-				}),
+				new (globalThis.Response as any)(
+					JSON.stringify({ error: "invalid_grant" }),
+					{
+						status: 400,
+						headers: { "content-type": "application/json" },
+					},
+				),
 			);
 			const fetcher = env.fetch as unknown as Fetcher;
 			await fetcher("https://chat.example.com/oauth/token", {

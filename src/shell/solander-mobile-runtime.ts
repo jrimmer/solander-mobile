@@ -209,8 +209,9 @@ declare global {
 	} | null {
 		const bridge = (globalThis as Record<string, unknown>)
 			.__SOLANDER_OAUTH_BRIDGE__;
-		return (bridge as { startOAuthFlow?: (url: string) => Promise<unknown> }) ??
-			null;
+		return (
+			(bridge as { startOAuthFlow?: (url: string) => Promise<unknown> }) ?? null
+		);
 	}
 
 	// Rewrite the redirect_uri parameter in an OAuth authorize URL so the
@@ -278,9 +279,7 @@ declare global {
 						if (json && typeof json.access_token === "string") {
 							const token = json.access_token;
 							const capacitor = (globalThis as Record<string, unknown>)
-								.Capacitor as
-								| { Plugins?: Record<string, unknown> }
-								| undefined;
+								.Capacitor as { Plugins?: Record<string, unknown> } | undefined;
 							const storage = capacitor?.Plugins?.SecureStorage as
 								| { set: (k: string, v: string) => Promise<unknown> }
 								| undefined;
@@ -296,9 +295,7 @@ declare global {
 											| undefined;
 										bridge?.onBearerToken?.(token);
 									})
-									.catch((e) =>
-										console.warn(TAG, "token store failed:", e),
-									);
+									.catch((e) => console.warn(TAG, "token store failed:", e));
 							} else {
 								console.warn(
 									TAG,
@@ -458,18 +455,25 @@ declare global {
 	// Chatto's NotificationSync component calls navigator.setAppBadge(count)
 	// and navigator.clearAppBadge(). Under the Capacitor origin the Badging
 	// API is unavailable, so we bridge it to the native badge plugin
-	// (@capacitor/badge — official — or @capawesome/capacitor-badge; both
+	// (@capawesome/capacitor-badge — the `@capacitor/badge` package referenced in
+	// earlier drafts does not exist on npm; both capawesome-style plugins register
+	// under Capacitor.Plugins.Badge)
 	// register under Capacitor.Plugins.Badge). Chatto's own isSupported()
 	// check ('setAppBadge' in navigator) then passes and its badge logic
 	// drives the native badge directly.
-	function getBadgePlugin(): { setBadge: (o: { count?: number }) => Promise<void>; clearBadge: () => Promise<void> } | null {
+	function getBadgePlugin(): {
+		setBadge: (o: { count?: number }) => Promise<void>;
+		clearBadge: () => Promise<void>;
+	} | null {
 		const c = (globalThis as Record<string, unknown>).Capacitor as
 			| { Plugins?: Record<string, unknown> }
 			| undefined;
-		return (c?.Plugins?.Badge as {
-			setBadge: (o: { count?: number }) => Promise<void>;
-			clearBadge: () => Promise<void>;
-		}) ?? null;
+		return (
+			(c?.Plugins?.Badge as {
+				setBadge: (o: { count?: number }) => Promise<void>;
+				clearBadge: () => Promise<void>;
+			}) ?? null
+		);
 	}
 
 	function setupBadgeBridge() {

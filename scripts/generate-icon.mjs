@@ -19,10 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
-const OUT = resolve(
-	ROOT,
-	process.argv[2] ?? "src/shell/icon-source.png",
-);
+const OUT = resolve(ROOT, process.argv[2] ?? "src/shell/icon-source.png");
 const SIZE = Number(process.argv[3] ?? 1024);
 
 // Blue gradient stops (top-left #16213e → bottom-right #4a90d9).
@@ -100,4 +97,6 @@ const png = Buffer.concat([
 ]);
 
 writeFileSync(OUT, png);
-console.log(`[generate-icon] Wrote ${OUT} (${SIZE}x${SIZE} PNG, ${png.length} bytes)`);
+console.log(
+	`[generate-icon] Wrote ${OUT} (${SIZE}x${SIZE} PNG, ${png.length} bytes)`,
+);
