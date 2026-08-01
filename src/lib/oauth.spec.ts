@@ -146,11 +146,33 @@ describe("registerOAuthBridge", () => {
 	});
 
 	it("routes a solander://callback deep link into the SPA via appUrlOpen", async () => {
+		// The flow state must exist and match the callback state (review
+		// residual fix — forged callbacks are dropped before the SPA).
+		ssStore.set("chatto:oauth:flow", JSON.stringify({ state: "s2", verifier: "v" }));
 		registerOAuthBridge();
 		expect(appAddListener).toHaveBeenCalled();
 		await appUrlOpenHandler?.({ url: `${REDIRECT_URI}?code=c2&state=s2` });
 		await new Promise((r) => setTimeout(r, 0));
 		expect(replace).toHaveBeenCalledWith(`${SPA_CALLBACK_PATH}?code=c2&state=s2`);
+	});
+
+	it("drops callbacks whose state does not match the flow state (scheme-hijack guard)", async () => {
+		ssStore.set("chatto:oauth:flow", JSON.stringify({ state: "real-state", verifier: "v" }));
+		registerOAuthBridge();
+		await appUrlOpenHandler?.({
+			url: `${REDIRECT_URI}?code=stolen&state=forged-state`,
+		});
+		await new Promise((r) => setTimeout(r, 0));
+		expect(replace).not.toHaveBeenCalled();
+	});
+
+	it("drops callbacks with no active flow state", async () => {
+		registerOAuthBridge();
+		await appUrlOpenHandler?.({
+			url: `${REDIRECT_URI}?code=c3&state=s3`,
+		});
+		await new Promise((r) => setTimeout(r, 0));
+		expect(replace).not.toHaveBeenCalled();
 	});
 
 	it("ignores appUrlOpen events that are not OAuth callbacks", async () => {
@@ -160,20 +182,12 @@ describe("registerOAuthBridge", () => {
 		expect(replace).not.toHaveBeenCalled();
 	});
 
-	it("startOAuthFlow arms the callback timeout and clears flow state on interrupt", async () => {
+	it("startOAuthFlow opens the session and arms the callback timeout", async () => {
 		const onInterrupted = vi.fn();
-		registerOAuthBridge({ onInterrupted });
-		// Immediately simulate the timeout path (short timeout via fake timers
-		// would require vi.useFakeTimers; instead call the exported start path
-		// and verify the flow state is cleared by the interrupt hook path).
-		const bridge = (globalThis as Record<string, unknown>)
-			.__SOLANDER_OAUTH_BRIDGE__ as { startOAuthFlow: (u: string) => Promise<unknown> };
 		ssStore.set("chatto:oauth:flow", "{}");
-		await bridge.startOAuthFlow("https://server/oauth/authorize");
-		// The timeout is armed (120s); disarm is exercised via the listener.
-		// For determinism, just verify the flow started.
+		await startOAuthFlow("https://server.example/oauth/authorize", { onInterrupted });
 		expect(browserOpen).toHaveBeenCalledWith({
-			url: "https://server/oauth/authorize",
+			url: "https://server.example/oauth/authorize",
 		});
 	});
 });

@@ -17,6 +17,19 @@ type Registration struct {
 	DeviceToken       string    `json:"deviceToken"` // FCM or APNs token
 	Platform          string    `json:"platform"`    // "fcm" | "apns"
 	RegisteredAt      time.Time `json:"registeredAt"`
+	// ExpiresAt is the TTL backstop (review residual fix): a registration the
+	// app never re-registers (uninstall, lost token, dead client) is swept by
+	// the proxy instead of holding a live Chatto WS forever.
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// TTL for registrations; the app re-registers on every launch and on token
+// refresh, so 14 days is far longer than any healthy re-registration cycle.
+const RegistrationTTL = 14 * 24 * time.Hour
+
+// Expired reports whether the registration is past its TTL.
+func (r Registration) Expired(now time.Time) bool {
+	return now.After(r.ExpiresAt)
 }
 
 // Key returns the store key: one registration per (user, device).

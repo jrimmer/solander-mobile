@@ -340,26 +340,40 @@ func (c *Client) run() error {
 			c.retryAfterMs = frame.close.retryAfterMs
 			return fmt.Errorf("chatto: server requested reconnect (%s)", frame.close.code)
 		case frame.kind == 9 && frame.projectionEvent != nil:
-			c.handleProjection(frame.projectionEvent)
+			if err := c.handleProjection(frame.projectionEvent); err != nil {
+				return err
+			}
 		}
 	}
 }
 
 // handleProjection extracts notification transitions and dispatches pushes.
-func (c *Client) handleProjection(raw []byte) {
+// Also enforces userID<->bearer-token binding: the projection's viewer_upsert
+// carries the server-authenticated user, which must match the registration's
+// claimed userID (review residual fix — an attacker registering someone
+// else's userID with their own token gets dropped on the first event).
+func (c *Client) handleProjection(raw []byte) error {
 	// RealtimeProjectionEvent: operations = field 5 (repeated).
 	r := &wireReader{buf: raw}
 	for !r.done() {
 		tag, err := r.varint()
 		if err != nil {
-			return
+			return nil
 		}
 		field := int(tag >> 3)
 		wireType := int(tag & 0x7)
 		if field == 5 {
 			opRaw, err := r.bytes()
 			if err != nil {
-				return
+				return nil
+			}
+			// Identity binding: viewer_upsert (operation field 3).
+			if authedUserID := decodeViewerUserID(opRaw); authedUserID != "" &&
+				authedUserID != c.reg.UserID {
+				return &AuthFailureError{
+					Code:    "identity-mismatch",
+					Message: fmt.Sprintf("bearer token authenticates %s, registration claims %s", authedUserID, c.reg.UserID),
+				}
 			}
 			rep := decodeProjectionOperation(opRaw)
 			if rep == nil {
@@ -386,6 +400,7 @@ func (c *Client) handleProjection(raw []byte) {
 		}
 		_ = r.skipField(wireType)
 	}
+	return nil
 }
 
 // decodeProjectionOperation parses one RealtimeProjectionOperation and

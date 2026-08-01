@@ -545,3 +545,91 @@ func notificationEventFromReplace(n *notificationsReplace) *notificationEvent {
 	}
 	return ev
 }
+// decodeViewerUserID extracts the authenticated user id from a
+// RealtimeProjectionOperation.viewer_upsert (field 3):
+//
+//	GetViewerResponse.user = 1 (ViewerUser)
+//	ViewerUser.profile    = 11 (User)
+//	User.id               = 1 (string)
+//
+// Returns "" when absent. Used for userID<->bearer-token binding (review
+// residual fix): the first projection event after subscribe carries the
+// server-authenticated viewer, which must match the claimed registration.
+func decodeViewerUserID(opRaw []byte) string {
+	r := &wireReader{buf: opRaw}
+	for !r.done() {
+		tag, err := r.varint()
+		if err != nil {
+			return ""
+		}
+		field := int(tag >> 3)
+		wireType := int(tag & 0x7)
+		if field == 3 {
+			b, err := r.bytes()
+			if err != nil {
+				return ""
+			}
+			return decodeGetViewerUserID(b)
+		}
+		_ = r.skipField(wireType)
+	}
+	return ""
+}
+
+func decodeGetViewerUserID(raw []byte) string {
+	r := &wireReader{buf: raw}
+	for !r.done() {
+		tag, err := r.varint()
+		if err != nil {
+			return ""
+		}
+		field := int(tag >> 3)
+		wireType := int(tag & 0x7)
+		if field == 1 { // GetViewerResponse.user
+			b, err := r.bytes()
+			if err != nil {
+				return ""
+			}
+			return decodeViewerUserProfileID(b)
+		}
+		_ = r.skipField(wireType)
+	}
+	return ""
+}
+
+func decodeViewerUserProfileID(raw []byte) string {
+	r := &wireReader{buf: raw}
+	for !r.done() {
+		tag, err := r.varint()
+		if err != nil {
+			return ""
+		}
+		field := int(tag >> 3)
+		wireType := int(tag & 0x7)
+		if field == 11 { // ViewerUser.profile (User)
+			b, err := r.bytes()
+			if err != nil {
+				return ""
+			}
+			// User.id = field 1.
+			r2 := &wireReader{buf: b}
+			for !r2.done() {
+				tag2, err := r2.varint()
+				if err != nil {
+					return ""
+				}
+				field2 := int(tag2 >> 3)
+				wireType2 := int(tag2 & 0x7)
+				if field2 == 1 {
+					if idb, err := r2.bytes(); err == nil {
+						return string(idb)
+					}
+				}
+				_ = r2.skipField(wireType2)
+			}
+			return ""
+		}
+		_ = r.skipField(wireType)
+	}
+	return ""
+}

@@ -24,13 +24,30 @@ func New() *Store {
 
 // Upsert adds or replaces the registration for a (user, device) key. The
 // same device token re-registered (token refresh, server change) updates in
-// place rather than duplicating.
+// place rather than duplicating. Each upsert extends the TTL.
 func (s *Store) Upsert(reg *Registration) *Registration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	reg.RegisteredAt = now()
+	now := now()
+	reg.RegisteredAt = now
+	reg.ExpiresAt = now.Add(RegistrationTTL)
 	s.byKey[reg.Key()] = reg
 	return reg
+}
+
+// RemoveExpired deletes registrations past their TTL and returns the removed
+// entries so the caller can close their WS sessions.
+func (s *Store) RemoveExpired(now time.Time) []*Registration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed []*Registration
+	for key, reg := range s.byKey {
+		if reg.Expired(now) {
+			delete(s.byKey, key)
+			removed = append(removed, reg)
+		}
+	}
+	return removed
 }
 
 // RemoveByDeviceToken removes a registration by device token and returns

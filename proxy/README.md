@@ -102,14 +102,20 @@ proxy.example.com {
   memory** — an accepted v1 constraint. At-rest protection (SQLCipher /
   keychain-backed encryption) is specified for the SQLite persistence
   follow-up, together with token revocation on WS auth failure.
+- **Identity binding:** the proxy verifies the bearer token against the
+  claimed `userID` — the first realtime projection event carries the
+  server-authenticated viewer (`viewer_upsert`), and a mismatch drops the
+  registration (a token cannot be used to register someone else's userID).
 - The proxy authenticates as the user on the realtime WS and receives the
   full event stream; non-notification frames are discarded at the earliest
   point. The app should default to a **user-configured proxy URL** (self-host
   per instance); a vendor-operated default requires documented guarantees
   (see the plan's trust-boundary decision).
-- Invalid device tokens (uninstall) are removed on send failure; terminal WS
-  auth failures (expired/revoked Chatto tokens) drop the registration instead
-  of retrying with a dead token.
+- Invalid device tokens (uninstall) are removed on send failure (and their WS
+  closed); terminal WS auth failures (expired/revoked Chatto tokens or an
+  identity mismatch) drop the registration instead of retrying with a dead
+  token; registrations expire after 14 days without a re-registration (TTL
+  backstop).
 
 ## Deployment & scaling
 

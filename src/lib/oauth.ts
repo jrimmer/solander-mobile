@@ -183,6 +183,32 @@ export function disarmCallbackTimeout(): void {
 }
 
 /**
+ * Validate the callback's state against the SPA's stored flow state
+ * (sessionStorage chatto:oauth:flow) before routing (review residual fix:
+ * a scheme-hijacking app delivering a forged callback must not reach the
+ * SPA's token exchange). The SPA's own /servers/callback state check is the
+ * backstop; this is the native-layer first gate.
+ */
+export function validateOAuthState(callbackState: string | null): boolean {
+	if (!callbackState) {
+		// No state to check — allow the SPA's own validation to run (a
+		// missing state fails there). Log for observability.
+		return true;
+	}
+	try {
+		const raw = sessionStorage.getItem(FLOW_STATE_KEY);
+		if (!raw) {
+			// No active flow — a callback out of the blue is suspicious.
+			return false;
+		}
+		const flow = JSON.parse(raw) as { state?: string };
+		return flow.state !== undefined && flow.state === callbackState;
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Register the OAuth bridge so the runtime's navigation interception can hand
  * external authorize navigations to this module. Also registers the
  * appUrlOpen deep-link listener that routes solander://callback into the SPA.
@@ -198,6 +224,13 @@ export function registerOAuthBridge(opts?: {
 		app.addListener("appUrlOpen", (event) => {
 			const params = parseOAuthCallback(event.url);
 			if (params) {
+				// State validation: forged callbacks (scheme hijack) are dropped
+				// before they can reach the SPA's token exchange.
+				if (!validateOAuthState(params.state)) {
+					console.warn("oauth: callback state mismatch — dropping deep link");
+					clearFlowState();
+					return;
+				}
 				disarmCallbackTimeout();
 				routeOAuthCallback(params);
 			}

@@ -2,6 +2,7 @@ package chatto
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -264,4 +265,48 @@ func buildProjectionFrame(t *testing.T) []byte {
 	frame := &wireWriter{}
 	frame.bytesField(9, proj.buf)
 	return frame.buf
+}
+// TestIdentityBinding verifies the viewer_upsert identity check: a projection
+// carrying a viewer_upsert whose authenticated user differs from the claimed
+// registration userID is treated as a terminal auth failure.
+func TestIdentityBinding(t *testing.T) {
+	user := &wireWriter{}
+	user.bytesField(1, []byte("real-user"))
+	viewerUser := &wireWriter{}
+	viewerUser.bytesField(11, user.buf)
+	viewerResp := &wireWriter{}
+	viewerResp.bytesField(1, viewerUser.buf)
+	op := &wireWriter{}
+	op.bytesField(3, viewerResp.buf)
+	proj := &wireWriter{}
+	proj.bytesField(5, op.buf)
+
+	id := decodeViewerUserID(op.buf)
+	if id != "real-user" {
+		t.Fatalf("expected real-user, got %q", id)
+	}
+
+	reg := &store.Registration{UserID: "victim-user", ServerURL: "https://chat.example.com", DeviceToken: "dev-1"}
+	cli := NewClient(reg, &Dispatcher{}, nil)
+	err := cli.handleProjection(proj.buf)
+	if err == nil {
+		t.Fatal("expected identity-mismatch auth failure")
+	}
+	var authErr *AuthFailureError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("expected AuthFailureError, got %T", err)
+	}
+
+	reg2 := &store.Registration{UserID: "real-user", ServerURL: "https://chat.example.com", DeviceToken: "dev-2"}
+	dispatch := &Dispatcher{}
+	var got *NotificationEvent
+	dispatch.FCM = SenderFunc(func(_ string, ev *NotificationEvent) error { got = ev; return nil })
+	dispatch.Registry = func(string) []Device { return []Device{{Platform: "fcm", DeviceToken: "dev-2"}} }
+	cli2 := NewClient(reg2, dispatch, nil)
+	if err := cli2.handleProjection(proj.buf); err != nil {
+		t.Fatalf("matching identity should not fail: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("unexpected dispatch without notification event")
+	}
 }

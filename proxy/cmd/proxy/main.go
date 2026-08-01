@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/jrimmer/solander-mobile/proxy/internal/api"
 	"github.com/jrimmer/solander-mobile/proxy/internal/apns"
@@ -99,6 +100,22 @@ func main() {
 	}
 
 	handler := api.New(st, sessions, apiKey)
+
+	// TTL backstop (review residual fix): sweep expired registrations hourly
+	// so a dead client (uninstall, lost token) does not hold a Chatto WS and
+	// its bearer token forever.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			for _, reg := range st.RemoveExpired(time.Now()) {
+				log.Printf("swept expired registration for device %s…%s",
+					reg.DeviceToken[:min(4, len(reg.DeviceToken))],
+					reg.DeviceToken[max(0, len(reg.DeviceToken)-4):])
+				_ = sessions.CloseSession(reg.DeviceToken)
+			}
+		}
+	}()
 
 	addr := ":" + port
 	log.Printf("WS-Gateway proxy listening on %s", addr)
