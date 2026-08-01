@@ -106,7 +106,9 @@ func (s *Sender) Send(token string, ev *chatto.NotificationEvent) error {
 				"badge":          fmt.Sprintf("%d", ev.AppBadge),
 			},
 			Android: &fcmAndroid{Priority: "high"},
-			APNs:    &fcmAPNs{Priority: 10},
+			// APNs priority is a header in the FCM v1 schema (apns-priority),
+			// not a body field — FCM relays it to APNs for iOS delivery.
+			APNs: &fcmAPNs{Headers: map[string]string{"apns-priority": "10"}},
 		},
 	}
 	body, err := json.Marshal(payload)
@@ -243,7 +245,7 @@ type fcmAndroid struct {
 }
 
 type fcmAPNs struct {
-	Priority int `json:"priority"` // 10 = high
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type tokenResponse struct {
