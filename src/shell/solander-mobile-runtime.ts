@@ -390,6 +390,37 @@ declare global {
 
 	// --- 4. WebSocket override ---
 	const OrigWebSocket = window.WebSocket;
+
+	// Foreground-notification bridge (U6): route decoded realtime frames from
+	// constructed WS instances to the notification bridge. The frame decoder
+	// is the U6/U10 spike seam (__SOLANDER_FRAME_DECODER__); until it lands
+	// the bridge is inert. Uses addEventListener so the SPA's own onmessage
+	// handling is unaffected.
+	function installNotificationBridge(ws: WebSocket) {
+		try {
+			const bridge = (globalThis as Record<string, unknown>)
+				.__SOLANDER_NOTIFICATION_BRIDGE__ as
+				| { handleRealtimeFrame?: (f: unknown) => void }
+				| undefined;
+			const decoder = (globalThis as Record<string, unknown>)
+				.__SOLANDER_FRAME_DECODER__ as ((data: unknown) => unknown) | undefined;
+			if (!bridge?.handleRealtimeFrame || typeof decoder !== "function") {
+				return;
+			}
+			if (typeof ws.addEventListener !== "function") return;
+			ws.addEventListener("message", (event: MessageEvent) => {
+				try {
+					const frame = decoder(event.data);
+					if (frame) bridge.handleRealtimeFrame!(frame);
+				} catch {
+					// Non-decodable frame — ignore.
+				}
+			});
+		} catch {
+			// Bridge wiring must never break the socket.
+		}
+	}
+
 	function SolanderWebSocket(url: string | URL, protocols?: string | string[]) {
 		const urlStr = typeof url === "string" ? url : url.toString();
 		if (isCapacitorOrigin(urlStr)) {
@@ -400,9 +431,13 @@ declare global {
 			} else if (path.indexOf("https://localhost") === 0) {
 				path = path.substring("https://localhost".length);
 			}
-			return new OrigWebSocket(wsServerUrl + path, protocols);
+			const ws = new OrigWebSocket(wsServerUrl + path, protocols);
+			installNotificationBridge(ws);
+			return ws;
 		}
-		return new OrigWebSocket(url, protocols);
+		const ws = new OrigWebSocket(url, protocols);
+		installNotificationBridge(ws);
+		return ws;
 	}
 	SolanderWebSocket.prototype = OrigWebSocket.prototype;
 	// Ready-state constants are fixed by the WHATWG spec; fall back to the

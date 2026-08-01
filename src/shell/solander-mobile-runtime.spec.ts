@@ -42,6 +42,18 @@ function createRuntimeEnv(): RuntimeEnv {
 		this.readyState = 0;
 		this.send = vi.fn();
 		this.close = vi.fn();
+		this.listeners = new Map<string, Array<(e: unknown) => void>>();
+		this.addEventListener = vi.fn(
+			(event: string, cb: (e: unknown) => void) => {
+				const list = this.listeners.get(event) ?? [];
+				list.push(cb);
+				this.listeners.set(event, list);
+			},
+		);
+		this.dispatchMessage = (data: unknown) => {
+			const handlers = this.listeners.get("message") ?? [];
+			handlers.forEach((h: (e: unknown) => void) => h({ data }));
+		};
 	} as any);
 
 	const badgeSetBadge = vi.fn().mockResolvedValue(undefined);
@@ -287,6 +299,24 @@ describe("solander-mobile-runtime", () => {
 			expect(WS.OPEN).toBe(1);
 			const ws = new WS("wss://chat.example.com/api/realtime");
 			expect(ws.readyState).toBe(0);
+		});
+
+		it("routes decoded realtime frames to the notification bridge (U6)", () => {
+			const { env, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			const handleRealtimeFrame = vi.fn();
+			(env as any).__SOLANDER_NOTIFICATION_BRIDGE__ = { handleRealtimeFrame };
+			(env as any).__SOLANDER_FRAME_DECODER__ = (data: unknown) =>
+				data === "decodable" ? { type: "notification_created", notificationId: "n-1" } : null;
+			const WS = env.WebSocket as unknown as typeof WebSocket;
+			const ws: any = new WS("capacitor://localhost/api/realtime");
+			ws.dispatchMessage("decodable");
+			ws.dispatchMessage("garbage");
+			expect(handleRealtimeFrame).toHaveBeenCalledTimes(1);
+			expect(handleRealtimeFrame).toHaveBeenCalledWith({
+				type: "notification_created",
+				notificationId: "n-1",
+			});
 		});
 	});
 
