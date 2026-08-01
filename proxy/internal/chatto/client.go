@@ -24,6 +24,7 @@ import (
 	"log"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -256,6 +257,11 @@ func (c *Client) dial(ctx context.Context) error {
 	if c.dialOverride != nil {
 		// Test seam — bypasses the public-IP guard for loopback servers.
 		dialer.NetDialContext = c.dialOverride
+	} else if allowPrivateServers() {
+		// DEV-ONLY: ALLOW_PRIVATE_SERVERS=1 bypasses the public-IP dial guard
+		// (local Chatto servers for the U10 entry gate / local testing). Never
+		// set in production — it re-opens the SSRF surface the guard closes.
+		dialer.NetDialContext = (&net.Dialer{Timeout: 15 * time.Second}).DialContext
 	} else {
 		// Dial-time SSRF guard (review fix): the literal hostname passed the
 		// handler's check; re-resolve here and reject private addresses so a
@@ -465,6 +471,11 @@ func realtimeURL(serverURL string) (*url.URL, error) {
 		return nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}
 	return u, nil
+}
+
+// allowPrivateServers reports whether the dev-only SSRF bypass is enabled.
+func allowPrivateServers() bool {
+	return os.Getenv("ALLOW_PRIVATE_SERVERS") == "1"
 }
 
 // verifyPublicHost rejects private/loopback hostnames (literal check).
