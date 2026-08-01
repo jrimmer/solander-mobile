@@ -37,6 +37,9 @@ const BOOT_GUARD_OUT = resolve(STAGE, "boot-guard.js");
 const PICKER_ENTRY = resolve(SHELL, "server-picker.ts");
 const PICKER_OUT = resolve(STAGE, "server-picker.js");
 
+const SETTINGS_ENTRY = resolve(SHELL, "settings.ts");
+const SETTINGS_OUT = resolve(STAGE, "settings.js");
+
 const shared = {
 	bundle: true,
 	format: "iife",
@@ -90,5 +93,19 @@ if (existsSync(PICKER_ENTRY)) {
 } else {
 	console.warn(
 		"[build-runtime] server-picker.ts not found — skipping picker build.",
+	);
+}
+
+if (existsSync(SETTINGS_ENTRY)) {
+	await build({
+		...shared,
+		entryPoints: [SETTINGS_ENTRY],
+		format: "esm",
+		outfile: SETTINGS_OUT,
+	});
+	console.log("[build-runtime] Built .build/shell/settings.js (ESM) from TypeScript");
+} else {
+	console.warn(
+		"[build-runtime] settings.ts not found — skipping settings build.",
 	);
 }

@@ -1,0 +1,17 @@
+services:
+  proxy:
+    build: .
+    image: solander-proxy:dev
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      PROXY_API_KEY: ${PROXY_API_KEY:?set PROXY_API_KEY in .env}
+      FCM_CREDENTIALS_PATH: /creds/firebase-service-account.json
+      APNS_KEY_PATH: /creds/AuthKey.p8
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-com.solander.mobile}
+    volumes:
+      - ./creds:/creds:ro
+    restart: unless-stopped

@@ -126,7 +126,7 @@ for (const file of shellFiles) {
 }
 
 // Copy the bundled shell page scripts (built by build-runtime.mjs).
-const bundleFiles = ["server-picker.js"];
+const bundleFiles = ["server-picker.js", "settings.js"];
 for (const file of bundleFiles) {
 	const src = resolve(STAGE, file);
 	if (existsSync(src)) {
