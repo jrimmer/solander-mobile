@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Unit tests for the runtime + lib modules (mocked webview env).
+      - name: Unit tests
+        run: pnpm test
+
+      # Assemble dist/ and validate the injection seam. Requires a vendored
+      # frontend; CI fetches it via the network-backed path.
+      - name: Fetch frontend
+        run: pnpm fetch-frontend
+
+      - name: Prepare dist
+        run: pnpm prepare-dist
+
+      - name: Validate dist layout
+        run: |
+          test -f dist/index.html
+          test -f dist/server-picker.html
+          grep -q "__SOLANDER_MOBILE__" dist/index.html || grep -q "runtime" dist/index.html
+
+      # Platform sync validation — no native build in CI v1.
+      - name: Cap sync ios
+        run: npx cap sync ios --inline
+      - name: Cap sync android
+        run: npx cap sync android --inline

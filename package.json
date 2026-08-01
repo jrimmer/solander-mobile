@@ -1,0 +1,34 @@
+{
+  "name": "solander-mobile",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Solander Mobile — Capacitor wrapper for the Chatto web frontend + WS-Gateway push proxy",
+  "scripts": {
+    "fetch-frontend": "node scripts/fetch-frontend.mjs",
+    "build-runtime": "node scripts/build-runtime.mjs",
+    "prepare-dist": "node scripts/build-runtime.mjs && node scripts/prepare-dist.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "sync:ios": "cap sync ios",
+    "sync:android": "cap sync android"
+  },
+  "dependencies": {
+    "@aparajita/capacitor-secure-storage": "^7.0.0",
+    "@capawesome/capacitor-badge": "^7.0.0",
+    "@capawesome/capacitor-oauth": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/badge": "^7.0.0",
+    "@capacitor/browser": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0",
+    "@capacitor/push-notifications": "^7.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.21.5",
+    "typescript": "^5.9.3",
+    "vitest": "^1.6.1"
+  }
+}

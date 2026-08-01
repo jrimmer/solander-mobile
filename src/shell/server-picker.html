@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Solander</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #1a1a2e;
+        color: #e0e0e0;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+      }
+      .container {
+        background: #16213e;
+        border-radius: 12px;
+        padding: 40px;
+        width: 420px;
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+      }
+      h1 {
+        font-size: 24px;
+        margin-bottom: 8px;
+        color: #fff;
+      }
+      p {
+        font-size: 14px;
+        color: #a0a0b0;
+        margin-bottom: 24px;
+        line-height: 1.5;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 6px;
+        color: #c0c0d0;
+      }
+      input {
+        width: 100%;
+        padding: 10px 14px;
+        border: 1px solid #2a2a4e;
+        border-radius: 8px;
+        background: #0f3460;
+        color: #e0e0e0;
+        font-size: 15px;
+        outline: none;
+        transition: border-color 0.2s;
+        min-height: 44px; /* touch target */
+      }
+      input:focus {
+        border-color: #4a90d9;
+      }
+      input::placeholder {
+        color: #5a5a7a;
+      }
+      .error {
+        color: #e74c3c;
+        font-size: 13px;
+        margin-top: 6px;
+        display: none;
+      }
+      .error.visible {
+        display: block;
+      }
+      button {
+        width: 100%;
+        padding: 12px;
+        margin-top: 20px;
+        border: none;
+        border-radius: 8px;
+        background: #4a90d9;
+        color: #fff;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.2s;
+        min-height: 44px; /* touch target */
+      }
+      button:hover {
+        background: #357abd;
+      }
+      button:disabled {
+        background: #2a2a4e;
+        color: #5a5a7a;
+        cursor: not-allowed;
+      }
+      .spinner {
+        display: none;
+        width: 20px;
+        height: 20px;
+        border: 2px solid #4a90d9;
+        border-top-color: transparent;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+        margin: 12px auto;
+      }
+      .spinner.visible {
+        display: block;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Welcome to Solander</h1>
+      <p>Enter the URL of your Chatto server to get started.</p>
+      <form id="server-form">
+        <label for="server-url">Server URL</label>
+        <input
+          type="url"
+          id="server-url"
+          placeholder="https://chat.example.com"
+          autocomplete="url"
+          autofocus
+        />
+        <div id="error" class="error" role="alert"></div>
+        <div id="spinner" class="spinner"></div>
+        <button type="submit" id="submit-btn">Connect</button>
+      </form>
+    </div>
+
+    <script type="module">
+      // Bundled by scripts/build-runtime.mjs into the picker page bundle.
+      // config.ts wraps @aparajita/capacitor-secure-storage via the
+      // Capacitor.Plugins global (see src/lib/config.ts) — the webview can
+      // load ES modules for shell files, but the SecureStorage plugin is
+      // resolved lazily from the Capacitor bridge.
+      import { setServerUrl } from "../lib/config.ts";
+
+      const form = document.getElementById("server-form");
+      const input = document.getElementById("server-url");
+      const errorEl = document.getElementById("error");
+      const spinner = document.getElementById("spinner");
+      const submitBtn = document.getElementById("submit-btn");
+
+      function setLoading(loading) {
+        submitBtn.disabled = loading;
+        spinner.classList.toggle("visible", loading);
+        input.disabled = loading;
+      }
+
+      function showError(msg) {
+        errorEl.textContent = msg;
+        errorEl.classList.add("visible");
+      }
+
+      function hideError() {
+        errorEl.textContent = "";
+        errorEl.classList.remove("visible");
+      }
+
+      function isPrivateHost(host) {
+        const h = host.toLowerCase();
+        return (
+          h === "localhost" ||
+          h === "127.0.0.1" ||
+          h === "0.0.0.0" ||
+          h === "::1" ||
+          h.endsWith(".localhost") ||
+          h.startsWith("127.") ||
+          h.startsWith("10.") ||
+          h.startsWith("192.168.") ||
+          /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(h) ||
+          h.startsWith("169.254.") ||
+          h.startsWith("::ffff:7f") // IPv4-mapped loopback
+        );
+      }
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideError();
+
+        let url = input.value.trim();
+        if (!url) {
+          showError("Please enter a server URL.");
+          return;
+        }
+
+        // Default to https:// when no protocol is given.
+        if (!/^https?:\/\//i.test(url)) {
+          url = "https://" + url;
+          input.value = url;
+        }
+
+        // HTTPS is required: iOS ATS and Android API 28+ cleartext policy
+        // block plain http:// from both the native HTTP stack and the
+        // WebView, and token-bearing flows must not travel cleartext.
+        let parsed;
+        try {
+          parsed = new URL(url);
+        } catch {
+          showError("Invalid URL. Please enter a valid server address.");
+          return;
+        }
+        if (parsed.protocol !== "https:") {
+          showError("HTTPS is required. Enter a server URL starting with https://");
+          return;
+        }
+
+        // SSRF guard: reject internal/loopback addresses at entry time.
+        if (isPrivateHost(parsed.hostname)) {
+          showError(
+            "Internal/local addresses are not allowed. Enter a public server URL.",
+          );
+          return;
+        }
+
+        setLoading(true);
+
+        try {
+          // Persist the validated URL (strip trailing slashes).
+          const normalized = url.replace(/\/+$/, "");
+          await setServerUrl(normalized);
+
+          // Also store in localStorage for the SPA's runtime getter.
+          localStorage.setItem("solander-server-url", normalized);
+
+          // Navigate to the SPA root (NOT /index.html — SvelteKit's router
+          // rejects it with a 404 loop).
+          window.location.assign("/");
+        } catch (err) {
+          console.error("Connection error:", err);
+          showError(
+            "Could not save the server URL (Keychain error). Check the URL and try again.",
+          );
+        } finally {
+          setLoading(false);
+        }
+      });
+    </script>
+  </body>
+</html>
