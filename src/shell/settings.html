@@ -108,10 +108,14 @@
       <form id="settings-form">
         <label for="proxy-url">Push proxy URL</label>
         <input
-          type="url"
+          type="text"
           id="proxy-url"
+          inputmode="url"
           placeholder="https://proxy.example.com"
-          autocomplete="url"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
         />
         <p class="hint">
           The WS-Gateway proxy delivers background push. HTTPS is required.

@@ -121,11 +121,14 @@
       <form id="server-form">
         <label for="server-url">Server URL</label>
         <input
-          type="url"
+          type="text"
           id="server-url"
+          inputmode="url"
           placeholder="https://chat.example.com"
-          autocomplete="url"
-          autofocus
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
         />
         <div id="error" class="error" role="alert"></div>
         <div id="spinner" class="spinner"></div>
