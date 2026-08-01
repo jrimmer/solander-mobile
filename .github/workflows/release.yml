@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm fetch-frontend
+      - run: pnpm prepare-dist
+
+      # Unsigned/ad-hoc dev build for sideloading — signing is a documented
+      # follow-up (Apple Developer Program). `npx cap build ios` requires
+      # Xcode + code-signing identity; this job validates the iOS build path.
+      - name: Build iOS (unsigned dev build)
+        run: npx cap build ios --android=false --no-sync
+        env:
+          # Fails soft when no signing identity is available — dev build.
+          CAP_SKIP_SIGNING: "1"
+
+      - name: Upload iOS build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: solander-ios-dev
+          path: ios/App/build/**/*.ipa
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm fetch-frontend
+      - run: pnpm prepare-dist
+
+      - name: Build Android (unsigned dev build)
+        run: npx cap build android --ios=false --no-sync
+
+      - name: Upload Android build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: solander-android-dev
+          path: android/app/build/outputs/apk/**/*.apk
+
+  release:
+    needs: [build-ios, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Draft GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            artifacts/solander-ios-dev/**/*.ipa
+            artifacts/solander-android-dev/**/*.apk
