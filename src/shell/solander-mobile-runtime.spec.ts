@@ -21,13 +21,6 @@ beforeAll(() => {
 	RUNTIME_SOURCE = readFileSync(RUNTIME_PATH, "utf-8");
 });
 
-interface MockWebSocket {
-	url: string;
-	readyState: number;
-	send: ReturnType<typeof vi.fn>;
-	close: ReturnType<typeof vi.fn>;
-}
-
 interface RuntimeEnv {
 	env: Record<string, unknown>;
 	localStorage: Map<string, string>;
@@ -53,6 +46,20 @@ function createRuntimeEnv(): RuntimeEnv {
 
 	const badgeSetBadge = vi.fn().mockResolvedValue(undefined);
 	const badgeClearBadge = vi.fn().mockResolvedValue(undefined);
+	const secureStorageSet = vi.fn().mockResolvedValue(undefined);
+
+	// Location prototype for the OAuth navigation interception.
+	let hrefValue = "capacitor://localhost/";
+	function Location() {}
+	Object.defineProperty(Location.prototype, "href", {
+		get: () => hrefValue,
+		set: (v: string) => {
+			hrefValue = v;
+		},
+		configurable: true,
+	});
+	Location.prototype.assign = vi.fn();
+	Location.prototype.replace = vi.fn();
 
 	const env: Record<string, unknown> = {
 		localStorage: {
@@ -79,8 +86,13 @@ function createRuntimeEnv(): RuntimeEnv {
 					setBadge: badgeSetBadge,
 					clearBadge: badgeClearBadge,
 				},
+				SecureStorage: {
+					set: secureStorageSet,
+				},
 			},
 		},
+		Location,
+		open: vi.fn(),
 		setTimeout: globalThis.setTimeout,
 		clearTimeout: globalThis.clearTimeout,
 	};
@@ -128,6 +140,14 @@ function createRuntimeEnv(): RuntimeEnv {
 			localStorage.set("solander-server-url", url);
 		},
 	};
+}
+
+/** Re-run the runtime in a fresh env with an OAuth bridge installed. */
+function createRuntimeEnvWithOAuth() {
+	const ctx = createRuntimeEnv();
+	const startOAuthFlow = vi.fn().mockResolvedValue({ started: true });
+	(ctx.env as any).__SOLANDER_OAUTH_BRIDGE__ = { startOAuthFlow };
+	return { ...ctx, startOAuthFlow };
 }
 
 describe("solander-mobile-runtime", () => {
@@ -312,6 +332,122 @@ describe("solander-mobile-runtime", () => {
 			const g = (env as any).__SOLANDER_MOBILE__;
 			expect(g.runtimeReady).toBe(true);
 			expect(g.runtimeError).toBe(null);
+		});
+	});
+
+	describe("OAuth navigation interception (U4)", () => {
+		it("intercepts location.href assignment to an external authorize URL and calls the bridge with a rewritten redirect_uri", () => {
+			const { env, startOAuthFlow } = createRuntimeEnvWithOAuth();
+			const loc = env.Location as any;
+			loc.prototype.href =
+				"https://server.example/oauth/authorize?redirect_uri=https%3A%2F%2Flocalhost%2Fservers%2Fcallback&client_id=x";
+			expect(startOAuthFlow).toHaveBeenCalledTimes(1);
+			const [url] = startOAuthFlow.mock.calls[0];
+			const parsed = new URL(url);
+			expect(parsed.searchParams.get("redirect_uri")).toBe("solander://callback");
+			expect(parsed.searchParams.get("client_id")).toBe("x");
+		});
+
+		it("intercepts location.assign and location.replace for external URLs", () => {
+			const { env, startOAuthFlow } = createRuntimeEnvWithOAuth();
+			const loc = env.Location as any;
+			loc.prototype.assign("https://server.example/oauth/authorize");
+			loc.prototype.replace("https://server.example/oauth/authorize");
+			expect(startOAuthFlow).toHaveBeenCalledTimes(2);
+		});
+
+		it("does NOT intercept webview-origin navigations", () => {
+			const { env, startOAuthFlow } = createRuntimeEnvWithOAuth();
+			const loc = env.Location as any;
+			loc.prototype.href = "https://localhost/servers/callback?code=x";
+			expect(startOAuthFlow).not.toHaveBeenCalled();
+		});
+
+		it("rewrites redirect_uri inside the /oauth/token POST body (form-urlencoded)", async () => {
+			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const body =
+				"code=c1&redirect_uri=" +
+				encodeURIComponent("https://localhost/servers/callback");
+			await fetcher("https://chat.example.com/oauth/token", {
+				method: "POST",
+				body,
+			});
+			const [, init] = origFetch.mock.calls[0]!;
+			expect(String(init.body)).toContain(
+				`redirect_uri=${encodeURIComponent("solander://callback")}`,
+			);
+		});
+
+		it("rewrites redirect_uri inside the /oauth/token POST body (JSON)", async () => {
+			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			await fetcher("https://chat.example.com/oauth/token", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ code: "c1", redirect_uri: "https://localhost/servers/callback" }),
+			});
+			const [, init] = origFetch.mock.calls[0]!;
+			const parsed = JSON.parse(String(init.body));
+			expect(parsed.redirect_uri).toBe("solander://callback");
+		});
+
+		it("does not touch non-oauth POST bodies", async () => {
+			const { env, origFetch } = createRuntimeEnv();
+			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			const body = JSON.stringify({ message: "hi" });
+			await fetcher("https://chat.example.com/api/rooms/send", {
+				method: "POST",
+				body,
+			});
+			const [, init] = origFetch.mock.calls[0]!;
+			expect(init.body).toBe(body);
+		});
+	});
+
+	describe("bearer-token capture (U4)", () => {
+		it("persists access_token from a /oauth/token response to SecureStorage", async () => {
+			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			const tokenJson = JSON.stringify({ access_token: "tok-123", token_type: "Bearer" });
+			origFetch.mockResolvedValueOnce(
+				new (globalThis.Response as any)(tokenJson, {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			await fetcher("https://chat.example.com/oauth/token", {
+				method: "POST",
+				body: "code=c1",
+			});
+			await new Promise((r) => setTimeout(r, 0));
+			const secureStorage = (env.Capacitor as any).Plugins.SecureStorage;
+			expect(secureStorage.set).toHaveBeenCalledWith(
+				"solander-bearer-token",
+				"tok-123",
+			);
+		});
+
+		it("does not persist a token when the response has none", async () => {
+			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			origFetch.mockResolvedValueOnce(
+				new (globalThis.Response as any)(JSON.stringify({ error: "invalid_grant" }), {
+					status: 400,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+			const fetcher = env.fetch as unknown as ReturnType<typeof vi.fn>;
+			await fetcher("https://chat.example.com/oauth/token", {
+				method: "POST",
+				body: "code=c1",
+			});
+			await new Promise((r) => setTimeout(r, 0));
+			const secureStorage = (env.Capacitor as any).Plugins.SecureStorage;
+			expect(secureStorage.set).not.toHaveBeenCalled();
 		});
 	});
 });

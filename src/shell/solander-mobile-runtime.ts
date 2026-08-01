@@ -163,22 +163,232 @@ declare global {
 	window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = urlFromInput(input);
 
+		let target: RequestInfo | URL;
 		if (isCapacitorOrigin(url) && !isSpaAsset(url)) {
-			return origFetch(rewriteOriginUrl(url), init);
+			target = rewriteOriginUrl(url);
+		} else if (isRelativePath(url) && !isRelativeSpaAsset(url)) {
+			target = getServerUrl() + url;
+		} else {
+			// External https passthrough (CapacitorHttp bypasses CORS natively)
+			// and local passthrough (SPA assets, blob:, protocol-relative URLs).
+			target = input;
 		}
-		if (isRelativePath(url) && !isRelativeSpaAsset(url)) {
-			return origFetch(getServerUrl() + url, init);
+
+		// OAuth token exchange (U4): rewrite the redirect_uri in the request
+		// body to match the authorize request, so the server's validation (if
+		// any) sees the same callback the native session used.
+		const method = (init?.method ?? "GET").toUpperCase();
+		if (
+			/\/oauth\/token/.test(String(target)) &&
+			(method === "POST" || method === "PUT") &&
+			typeof init?.body === "string"
+		) {
+			const rewritten = rewriteRedirectUriInBody(init.body);
+			if (rewritten !== init.body) {
+				init = { ...init, body: rewritten };
+			}
 		}
-		if (isExternalUrl(url)) {
-			// Passthrough — CapacitorHttp bypasses CORS natively.
-			return origFetch(input, init);
+
+		const result = origFetch(target, init);
+
+		// Token-capture seam (U4): persist the bearer token from a successful
+		// /oauth/token exchange into SecureStorage for U11's push registration.
+		if (/\/oauth\/token/.test(String(target)) && method === "POST") {
+			captureBearerToken(result);
 		}
-		// Local passthrough: capacitor://localhost/_app/... assets, blob:,
-		// protocol-relative URLs — served by the webview / asset protocol.
-		return origFetch(input, init);
+
+		return result;
 	};
 
-	// --- 3. WebSocket override ---
+	// --- 3. OAuth navigation interception (U4) ---
+	// Chatto's startServerOAuthFlow sets window.location.href to the server's
+	// external /oauth/authorize URL. We intercept the navigation, rewrite the
+	// redirect_uri to the native callback scheme, and hand the flow to the
+	// OAuth bridge (src/lib/oauth.ts, registered as __SOLANDER_OAUTH_BRIDGE__)
+	// which opens the native session (ASWebAuthenticationSession / Custom
+	// Tabs) or the system browser + deep-link fallback.
+	const MOBILE_REDIRECT_URI = "solander://callback";
+
+	function getOAuthBridge(): {
+		startOAuthFlow?: (url: string) => Promise<unknown>;
+	} | null {
+		const bridge = (globalThis as Record<string, unknown>)
+			.__SOLANDER_OAUTH_BRIDGE__;
+		return (bridge as { startOAuthFlow?: (url: string) => Promise<unknown> }) ??
+			null;
+	}
+
+	// Rewrite the redirect_uri parameter in an OAuth authorize URL so the
+	// native session can redirect back to the app.
+	function rewriteAuthorizeUrl(url: string): string {
+		try {
+			const parsed = new URL(url);
+			if (parsed.searchParams.has("redirect_uri")) {
+				parsed.searchParams.set("redirect_uri", MOBILE_REDIRECT_URI);
+				return parsed.toString();
+			}
+		} catch {
+			// Not parseable — return as-is.
+		}
+		return url;
+	}
+
+	// Rewrite redirect_uri values inside form-urlencoded or JSON request
+	// bodies (the /oauth/token exchange) so they match the authorize request.
+	function rewriteRedirectUriInBody(body: string): string {
+		let out = body;
+		// form-urlencoded: redirect_uri=https%3A%2F%2Flocalhost%2Fservers%2Fcallback
+		out = out.replace(
+			/(redirect_uri=)([^&]*)/g,
+			(_m, prefix: string, value: string) => {
+				const decoded = decodeURIComponent(value);
+				if (isWebviewCallback(decoded)) {
+					return prefix + encodeURIComponent(MOBILE_REDIRECT_URI);
+				}
+				return _m;
+			},
+		);
+		// JSON: "redirect_uri":"https://localhost/servers/callback"
+		out = out.replace(
+			/"redirect_uri"\s*:\s*"([^"]*)"/g,
+			(_m, value: string) => {
+				if (isWebviewCallback(value)) {
+					return '"redirect_uri":"' + MOBILE_REDIRECT_URI + '"';
+				}
+				return _m;
+			},
+		);
+		return out;
+	}
+
+	function isWebviewCallback(url: string): boolean {
+		return (
+			url.indexOf("capacitor://localhost") === 0 ||
+			url.indexOf("https://localhost") === 0 ||
+			url.indexOf("/servers/callback") !== -1
+		);
+	}
+
+	// Token-capture seam: persist the bearer token from a successful
+	// /oauth/token exchange into SecureStorage for U11's push registration.
+	// The SPA's callback route runs the token exchange unchanged; we observe
+	// the response and store the credential the SPA never exposes to us.
+	function captureBearerToken(result: Promise<Response>) {
+		result
+			.then((response) => {
+				const clone = response.clone();
+				return clone
+					.json()
+					.then((json: { access_token?: unknown }) => {
+						if (json && typeof json.access_token === "string") {
+							const capacitor = (globalThis as Record<string, unknown>)
+								.Capacitor as
+								| { Plugins?: Record<string, unknown> }
+								| undefined;
+							const storage = capacitor?.Plugins?.SecureStorage as
+								| { set: (k: string, v: string) => Promise<unknown> }
+								| undefined;
+							if (storage && typeof storage.set === "function") {
+								storage
+									.set("solander-bearer-token", json.access_token)
+									.catch((e) =>
+										console.warn(TAG, "token store failed:", e),
+									);
+							} else {
+								console.warn(
+									TAG,
+									"SecureStorage unavailable — bearer token not persisted",
+								);
+							}
+						}
+					})
+					.catch(() => {
+						// Non-JSON response — nothing to capture.
+					});
+			})
+			.catch(() => {
+				// Exchange failed — nothing to capture.
+			});
+	}
+
+	function openOAuthFlow(url: string) {
+		// Webview-origin navigations (capacitor://localhost / https://localhost)
+		// are internal SPA routing, not external OAuth redirects.
+		if (isCapacitorOrigin(url)) return;
+		const bridge = getOAuthBridge();
+		if (bridge && typeof bridge.startOAuthFlow === "function") {
+			bridge.startOAuthFlow(rewriteAuthorizeUrl(url)).catch((e) => {
+				console.warn(TAG, "oauth flow error:", e);
+			});
+			return;
+		}
+		console.warn(
+			TAG,
+			"no OAuth bridge registered — external navigation blocked",
+			url,
+		);
+	}
+
+	// Intercept window.location.href assignments to external URLs.
+	const locDescriptor = Object.getOwnPropertyDescriptor(
+		window.Location?.prototype ?? {},
+		"href",
+	);
+	if (locDescriptor?.set) {
+		const origGet = locDescriptor.get?.bind(window.Location.prototype);
+		const origSet = locDescriptor.set.bind(window.Location.prototype);
+		Object.defineProperty(window.Location.prototype, "href", {
+			get: function () {
+				return origGet?.call(this);
+			},
+			set: function (value: string) {
+				if (isExternalUrl(value)) {
+					openOAuthFlow(value);
+					return;
+				}
+				origSet.call(this, value);
+			},
+		});
+	}
+
+	// Also intercept location.assign() and location.replace().
+	const origAssign = window.Location?.prototype.assign;
+	if (typeof origAssign === "function") {
+		window.Location.prototype.assign = function (url: string | URL) {
+			const urlStr = typeof url === "string" ? url : url.toString();
+			if (isExternalUrl(urlStr)) {
+				openOAuthFlow(urlStr);
+				return;
+			}
+			return origAssign.call(this, url);
+		};
+	}
+	const origReplace = window.Location?.prototype.replace;
+	if (typeof origReplace === "function") {
+		window.Location.prototype.replace = function (url: string | URL) {
+			const urlStr = typeof url === "string" ? url : url.toString();
+			if (isExternalUrl(urlStr)) {
+				openOAuthFlow(urlStr);
+				return;
+			}
+			return origReplace.call(this, url);
+		};
+	}
+
+	// Also intercept window.open() (used by some OAuth flows).
+	const origWindowOpen = window.open;
+	if (typeof origWindowOpen === "function") {
+		window.open = function (url?: string | URL) {
+			const urlStr = typeof url === "string" ? url : (url?.toString() ?? "");
+			if (isExternalUrl(urlStr)) {
+				openOAuthFlow(urlStr);
+				return null;
+			}
+			return origWindowOpen.apply(this, arguments as unknown as [string]);
+		};
+	}
+
+	// --- 4. WebSocket override ---
 	const OrigWebSocket = window.WebSocket;
 	function SolanderWebSocket(url: string | URL, protocols?: string | string[]) {
 		const urlStr = typeof url === "string" ? url : url.toString();
