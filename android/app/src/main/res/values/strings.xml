@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Solander</string>
     <string name="title_activity_main">Solander</string>
-    <string name="package_name">com.solander.mobile</string>
-    <string name="custom_url_scheme">com.solander.mobile</string>
+    <string name="package_name">app.solander.mobile</string>
+    <string name="custom_url_scheme">app.solander.mobile</string>
 </resources>

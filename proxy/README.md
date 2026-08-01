@@ -93,11 +93,11 @@ proxy.example.com {
 One Firebase project serves both platforms (FCM-unified):
 
 1. **Create a Firebase project** (Spark free tier is fine).
-2. **Android:** add an Android app `com.solander.mobile`, download
+2. **Android:** add an Android app `app.solander.mobile`, download
    `google-services.json`, place it at `android/app/google-services.json`
    (the gradle plugin applies conditionally — builds work without it, push
    doesn't).
-3. **iOS:** add an iOS app `com.solander.mobile`, download
+3. **iOS:** add an iOS app `app.solander.mobile`, download
    `GoogleService-Info.plist`, place it at
    `ios/App/App/GoogleService-Info.plist`.
 4. **APNs key:** in the Apple Developer portal generate an APNs Auth Key

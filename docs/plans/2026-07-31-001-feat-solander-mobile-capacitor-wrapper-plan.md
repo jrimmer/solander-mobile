@@ -464,8 +464,9 @@ that serves the Chatto SPA.
 **Files:**
 
 - Create: `package.json` (Capacitor 7 CLI, esbuild, vitest, TypeScript)
-- Create: `capacitor.config.ts` (appId `com.solander.mobile`, appName `Solander`,
-  webDir `dist`, `plugins.CapacitorHttp.enabled: true`)
+- Create: `capacitor.config.ts` (appId `app.solander.mobile` (registered `solander.app`
+  domain; reverse-DNS `app.solander.mobile`), appName `Solander`, webDir `dist`,
+  `plugins.CapacitorHttp.enabled: true`)
 - Create: `tsconfig.json`, `vitest.config.ts`
 - Create: `scripts/fetch-frontend.mjs` (independent pin, default tag `v0.4.8`,
   structurally identical to desktop's but a separate copy)
@@ -488,8 +489,11 @@ that serves the Chatto SPA.
 
 - Initialize git repo (already done), run `npm init` + install Capacitor 7 core, CLI,
   and plugins: `@capacitor/app`, `@capacitor/local-notifications`,
-  `@capacitor/browser`, `@capawesome/capacitor-oauth`,
-  `@aparajita/capacitor-secure-storage`, `@capacitor/push-notifications`.
+  `@capacitor/browser`, `@capacitor-community/generic-oauth2`,
+  `@aparajita/capacitor-secure-storage`, `@capawesome/capacitor-badge`,
+  `@capacitor-firebase/messaging`. (The originally-planned `@capawesome/capacitor-oauth`
+  and `@capacitor/badge` do not exist on npm; `@capacitor/push-notifications` was
+  replaced by the FCM-unified `@capacitor-firebase/messaging` — see Key Decisions.)
 - Add platforms: `npx cap add ios`, `npx cap add android`.
 - Port `fetch-frontend.mjs` from desktop verbatim (independent copy, same default tag).
 - Port `prepare-dist.mjs` structure from desktop, adapting the runtime injection to

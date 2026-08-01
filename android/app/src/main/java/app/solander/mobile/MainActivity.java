@@ -1,4 +1,4 @@
-package com.solander.mobile;
+package app.solander.mobile;
 
 import com.getcapacitor.BridgeActivity;
 

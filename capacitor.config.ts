@@ -4,7 +4,7 @@
 import type { CapacitorConfig } from "./src/types/capacitor-config";
 
 const config: CapacitorConfig = {
-	appId: "com.solander.mobile",
+	appId: "app.solander.mobile",
 	appName: "Solander",
 	webDir: "dist",
 	plugins: {

@@ -182,8 +182,7 @@ export function installPushListeners(
 	plugin
 		.addListener("notificationActionPerformed", (event) => {
 			const extra =
-				(event.notification?.data as Record<string, unknown> | undefined) ??
-				{};
+				(event.notification?.data as Record<string, unknown> | undefined) ?? {};
 			const roomId = asString(extra.roomID ?? extra.roomId);
 			const serverUrl = localStorage.getItem(SERVER_URL_KEY) ?? "";
 			if (roomId && serverUrl) {

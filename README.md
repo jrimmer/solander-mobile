@@ -102,10 +102,10 @@ on Android and iOS; the proxy sends to FCM only, and FCM relays to APNs on
 iOS using the APNs `.p8` key uploaded in the Firebase console.
 
 1. Create a Firebase project (Spark free tier is fine).
-2. **Android** — add app `com.solander.mobile`, download `google-services.json`
+2. **Android** — add app `app.solander.mobile`, download `google-services.json`
    to `android/app/` (the gradle plugin applies conditionally; builds work
    without it, push doesn't).
-3. **iOS** — add app `com.solander.mobile`, download `GoogleService-Info.plist`
+3. **iOS** — add app `app.solander.mobile`, download `GoogleService-Info.plist`
    to `ios/App/App/`. The iOS app needs the APNs token forwarding already
    wired in `AppDelegate.swift`.
 4. **Apple** — generate an APNs Auth Key (`.p8`, Push Notifications
