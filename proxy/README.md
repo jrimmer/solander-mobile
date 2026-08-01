@@ -4,8 +4,12 @@ The WS-Gateway push proxy delivers **background push notifications** to the
 Solander Mobile app. Chatto's server only supports Web Push/VAPID (not
 FCM/APNs), and iOS cannot keep a WebSocket alive in the background — so the
 proxy holds a per-user WebSocket to each Chatto server (authenticated as the
-user) and forwards realtime notification events to FCM (Android) and APNs
-(iOS).
+user) and forwards realtime notification events to FCM.
+
+**Push architecture (Path B / FCM-unified):** the proxy talks ONLY to FCM.
+Android devices receive FCM natively; iOS devices register FCM tokens and FCM
+relays to APNs using the APNs `.p8` key uploaded in the Firebase console. The
+proxy has no APNs integration.
 
 ## Architecture
 
@@ -18,9 +22,9 @@ Solander app ──POST /register──▶ WS-Gateway (Go)
                         notification_created
                         (notifications_replace change)
                                  │
-                    ┌────────────┴────────────┐
-                    ▼                         ▼
-              FCM (Android)             APNs (iOS)
+                                 ▼
+                             FCM (both platforms)
+   Android: native  ·  iOS: FCM → APNs relay (.p8 in Firebase console)
 ```
 
 ## Running (dev)
@@ -39,11 +43,7 @@ Registrations live in memory (v1) — the app re-registers on launch.
 |----------|---------|---------|
 | `PORT` | `8080` | HTTP listen port |
 | `PROXY_API_KEY` | *(none)* | Shared secret for the registration API. When set, clients must send `Authorization: Bearer <key>`. Note: a key baked into a distributed app is effectively public — per-user proxy credentials (short-lived token minted by the Chatto server) are the documented follow-up. |
-| `FCM_CREDENTIALS_PATH` | *(none)* | Firebase service-account JSON (enables the FCM sender). |
-| `APNS_KEY_PATH` | *(none)* | APNs `.p8` auth key (enables the APNs sender). |
-| `APNS_KEY_ID` | *(none)* | APNs key ID (from the Apple Developer portal). |
-| `APNS_TEAM_ID` | *(none)* | Apple team ID. |
-| `APNS_TOPIC` | `com.solander.mobile` | App bundle ID. |
+| `FCM_CREDENTIALS_PATH` | *(none)* | Firebase service-account JSON (enables the FCM sender — the ONLY sender; both platforms deliver through FCM). |
 
 ## Registration API
 
@@ -58,7 +58,7 @@ configured.
   "serverURL": "https://chat.example.com",
   "chattoBearerToken": "…",
   "deviceToken": "…",
-  "platform": "fcm"           // "fcm" | "apns"
+  "platform": "fcm"           // both platforms register FCM tokens
 }
 ```
 
@@ -88,13 +88,26 @@ proxy.example.com {
 }
 ```
 
-## Firebase / APNs setup
+## Firebase setup
 
-- **FCM:** create a Firebase project, download the service-account JSON, point
-  `FCM_CREDENTIALS_PATH` at it. The app needs the Android `google-services.json`
-  wired into `android/app/` (U11).
-- **APNs:** generate an APNs auth key (`.p8`) in the Apple Developer portal,
-  record its Key ID, set `APNS_KEY_PATH`/`APNS_KEY_ID`/`APNS_TEAM_ID`.
+One Firebase project serves both platforms (FCM-unified):
+
+1. **Create a Firebase project** (Spark free tier is fine).
+2. **Android:** add an Android app `com.solander.mobile`, download
+   `google-services.json`, place it at `android/app/google-services.json`
+   (the gradle plugin applies conditionally — builds work without it, push
+   doesn't).
+3. **iOS:** add an iOS app `com.solander.mobile`, download
+   `GoogleService-Info.plist`, place it at
+   `ios/App/App/GoogleService-Info.plist`.
+4. **APNs key:** in the Apple Developer portal generate an APNs Auth Key
+   (`.p8`, Push Notifications capability), then upload it in the Firebase
+   console under **Project settings → Cloud Messaging → iOS app**.
+5. **Service account:** Project settings → Service accounts → Generate new
+   private key → point `FCM_CREDENTIALS_PATH` at the downloaded JSON.
+
+The proxy needs only the service-account JSON (step 5); the `.p8` lives in
+Firebase, never in the proxy.
 
 ## Trust & security posture (v1)
 

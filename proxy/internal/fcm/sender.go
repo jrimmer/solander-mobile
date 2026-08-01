@@ -14,6 +14,10 @@ package fcm
 //   Authorization: Bearer <oauth token>
 //   body: { "message": { "token": "...", "notification": {"title","body"},
 //          "data": {...}, "android": {"priority":"high"}, "apns": {...} } }
+//
+// FCM-unified (Path B): the same sender serves both platforms. iOS devices
+// register FCM tokens; the `apns` message block below configures how FCM
+// relays to APNs on iOS (priority 10 = immediate).
 
 import (
 	"bytes"

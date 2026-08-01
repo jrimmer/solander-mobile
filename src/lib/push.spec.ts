@@ -1,5 +1,5 @@
 /**
- * Unit tests for src/lib/push.ts — app-side push registration.
+ * Unit tests for src/lib/push.ts — app-side push registration (FCM-unified).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
@@ -29,7 +29,7 @@ const mockSessionStorage = {
 };
 
 const requestPermissions = vi.fn().mockResolvedValue({ receive: "granted" });
-const register = vi.fn().mockResolvedValue(undefined);
+const getToken = vi.fn().mockResolvedValue({ token: "dev-token-1" });
 const listeners = new Map<string, Array<(e: any) => void>>();
 const addListener = vi.fn(async (event: string, cb: (e: any) => void) => {
 	const list = listeners.get(event) ?? [];
@@ -53,6 +53,7 @@ beforeEach(() => {
 	listeners.clear();
 	fetchMock.mockResolvedValue({ ok: true, status: 200 });
 	requestPermissions.mockResolvedValue({ receive: "granted" });
+	getToken.mockResolvedValue({ token: "dev-token-1" });
 
 	vi.stubGlobal("localStorage", mockLocalStorage);
 	vi.stubGlobal("sessionStorage", mockSessionStorage);
@@ -60,7 +61,7 @@ beforeEach(() => {
 	vi.stubGlobal("Capacitor", {
 		getPlatform: () => "android",
 		Plugins: {
-			PushNotifications: { requestPermissions, register, addListener },
+			FirebaseMessaging: { requestPermissions, getToken, addListener },
 		},
 	});
 
@@ -90,7 +91,7 @@ const getUser = async () => ({
 });
 
 describe("registerForPush", () => {
-	it("registers when permission is granted and a token arrives", async () => {
+	it("registers when permission is granted and getToken returns a token", async () => {
 		secureStore.set("solander-bearer-token", "tok-1");
 		secureStore.set("solander-proxy-url", "https://proxy.example.com");
 		installPushListeners(getUser);
@@ -98,11 +99,10 @@ describe("registerForPush", () => {
 		const result = await registerForPush(getUser);
 		expect(result.registered).toBe(true);
 		expect(requestPermissions).toHaveBeenCalled();
-		expect(register).toHaveBeenCalled();
+		expect(getToken).toHaveBeenCalled();
 
-		fire("registration", { value: "dev-token-1" });
-		await new Promise((r) => setTimeout(r, 0));
-
+		// getToken() POSTs the token immediately; a later tokenReceived event
+		// re-POSTs (idempotent Upsert on the proxy).
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		const [url, init] = fetchMock.mock.calls[0]!;
 		expect(url).toBe("https://proxy.example.com/register");
@@ -120,29 +120,29 @@ describe("registerForPush", () => {
 		const result = await registerForPush(getUser);
 		expect(result.registered).toBe(false);
 		expect(result.reason).toContain("no bearer token");
-		expect(register).not.toHaveBeenCalled();
+		expect(getToken).not.toHaveBeenCalled();
 	});
 
-	it("skips when no proxy URL is configured", async () => {
+	it("skips the proxy POST when no proxy URL is configured", async () => {
 		secureStore.set("solander-bearer-token", "tok-1");
 		const result = await registerForPush(getUser);
-		expect(result.registered).toBe(true); // local registration ok
+		expect(result.registered).toBe(true); // local token registration ok
 		installPushListeners(getUser);
-		fire("registration", { value: "dev-token-1" });
+		fire("tokenReceived", { token: "dev-token-1" });
 		await new Promise((r) => setTimeout(r, 0));
 		expect(fetchMock).not.toHaveBeenCalled(); // no proxy URL → skip POST
 	});
 
-	it("re-POSTs /register on every registration event (token rotation)", async () => {
+	it("re-POSTs /register on every tokenReceived event (token rotation)", async () => {
 		secureStore.set("solander-bearer-token", "tok-1");
 		secureStore.set("solander-proxy-url", "https://proxy.example.com");
 		installPushListeners(getUser);
-		await registerForPush(getUser);
-		fire("registration", { value: "dev-token-1" });
+		await registerForPush(getUser); // POST #1 from getToken
+		fire("tokenReceived", { token: "dev-token-1" });
 		await new Promise((r) => setTimeout(r, 0));
-		fire("registration", { value: "dev-token-2" });
+		fire("tokenReceived", { token: "dev-token-2" });
 		await new Promise((r) => setTimeout(r, 0));
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
 	it("includes the proxy API key header when configured", async () => {
@@ -151,8 +151,6 @@ describe("registerForPush", () => {
 		secureStore.set("solander-proxy-api-key", "secret-key");
 		installPushListeners(getUser);
 		await registerForPush(getUser);
-		fire("registration", { value: "dev-token-1" });
-		await new Promise((r) => setTimeout(r, 0));
 		const [, init] = fetchMock.mock.calls[0]!;
 		expect((init.headers as Record<string, string>).Authorization).toBe(
 			"Bearer secret-key",
@@ -165,13 +163,15 @@ describe("foreground + tap listeners", () => {
 		secureStore.set("solander-bearer-token", "tok-1");
 		secureStore.set("solander-proxy-url", "https://proxy.example.com");
 		installPushListeners(getUser);
-		fire("pushNotificationReceived", {
-			data: {
-				notificationID: "n-9",
+		fire("notificationReceived", {
+			notification: {
 				title: "T",
 				body: "B",
-				roomID: "room-1",
-				eventID: "ev-1",
+				data: {
+					notificationID: "n-9",
+					roomID: "room-1",
+					eventID: "ev-1",
+				},
 			},
 		});
 		// No plugin LocalNotifications in this env — the bridge no-ops safely.
@@ -182,7 +182,7 @@ describe("foreground + tap listeners", () => {
 	it("buffers a deep-link on tap", async () => {
 		lsStore.set("solander-server-url", "https://chat.example.com");
 		installPushListeners(getUser);
-		fire("pushNotificationActionPerformed", {
+		fire("notificationActionPerformed", {
 			notification: { data: { roomID: "room-3" } },
 		});
 		expect(ssStore.get("solander-pending-deep-link")).toBe(
@@ -246,5 +246,6 @@ describe("registerPushBridge", () => {
 		bridge.onBearerToken("tok-1");
 		await new Promise((r) => setTimeout(r, 0));
 		expect(requestPermissions).toHaveBeenCalled();
+		expect(getToken).toHaveBeenCalled();
 	});
 });

@@ -11,8 +11,9 @@ date: 2026-07-31
 
 This plan builds **Solander Mobile**, a standalone iOS + Android app wrapping the
 Chatto web frontend using Capacitor 7, and a companion **WS-Gateway push proxy**
-server (Go) that delivers background push notifications via FCM (Android) and APNs
-(iOS). The work is phased: Phase 1 ships a working app — sign-in, chat, foreground
+server (Go) that delivers background push notifications via FCM (FCM-unified: Android
+natively, iOS via FCM's APNs relay). The work is phased: Phase 1 ships a working app —
+sign-in, chat, foreground
 local notifications, and app badge — against a real Chatto server. Phase 2 adds the
 push proxy and app-side push registration so users receive native push notifications
 when the app is backgrounded or killed. Voice/video is explicitly out of scope for v1;
@@ -77,12 +78,13 @@ README and store listing (U8/U12) and in any App Store Guideline 4.2 review resp
   dead service-worker-based notification display path.
 - **R7.** A WS-Gateway push proxy server (Go) that holds per-user, per-server
   WebSocket connections to Chatto servers, receives realtime notification events, and
-  forwards them as push payloads to FCM (Android) and APNs (iOS) for users who have
-  registered a device token.
-- **R8.** App-side push registration: the app obtains an FCM/APNs device token via
-  Capacitor push plugins, registers it with the WS-Gateway proxy alongside the user's
+  forwards them as push payloads to FCM (FCM-unified — one sender for both platforms)
+  for users who have registered a device token.
+- **R8.** App-side push registration: the app obtains an FCM device token via
+  `@capacitor-firebase/messaging` (both platforms), registers it with the WS-Gateway
+  proxy alongside the user's
   Chatto bearer token and server URL (all stored securely via Keychain), and receives
-  foreground push deliveries via the push plugin's notification listeners.
+  foreground push deliveries via the plugin's notification listeners.
 - **R9.** App Store / Play Store release readiness scaffolding: CI build workflow,
   README with build and attribution, LICENSE (Apache-2.0, matching the frontend's
   license), and a placeholder icon (not using Chatto marks per the upstream NOTICE).
@@ -246,12 +248,19 @@ README and store listing (U8/U12) and in any App Store Guideline 4.2 review resp
   the SQLite persistence follow-up.
 - **WS-Gateway push proxy architecture (not Web Push Gateway).** The proxy holds per-user,
   per-server WebSocket connections to Chatto servers and forwards `notification_created`
-  events to FCM/APNs. Chosen over a Web Push Gateway because it does NOT require the
+  events to FCM. Chosen over a Web Push Gateway because it does NOT require the
   Chatto server to have VAPID configured (many self-hosted instances won't), has simpler
   crypto (no RFC 8291 decryption), and the WS protocol already carries all needed
   notification events. The proxy is primarily an iOS necessity (iOS cannot keep a WS
   alive in background); Android could theoretically use a foreground service but benefits
   from the proxy when the app is killed.
+  **Push architecture (Path B / FCM-unified, user decision):** the proxy talks ONLY to
+  FCM — Android natively, iOS via FCM's APNs relay (the APNs `.p8` key is uploaded to
+  the Firebase console, never the proxy). One sender, one credential, one payload
+  format. The APNs sender built during the offline execution (stdlib HTTP/2, ES256
+  JWT) was removed in this migration; iOS app-side registration uses
+  `@capacitor-firebase/messaging` (FCM tokens on both platforms), with the APNs token
+  forwarding wired in `AppDelegate.swift`.
   **Trust boundary:** the proxy authenticates as the user (bearer token) on the realtime
   WS and receives the full event stream — a third-party trust relationship that must be
   explicit. v1 defaults to a user-configured proxy URL (self-hosted by the Chatto
@@ -260,8 +269,10 @@ README and store listing (U8/U12) and in any App Store Guideline 4.2 review resp
   rather than auto-registering silently on sign-in. The proxy discards non-notification
   frames at the earliest point, and token revocation/rotation is handled per U10/U11.
 - **Go for the push proxy.** Matches the Chatto server's language, reuses protobuf type
-  definitions from the Chatto proto files, and has mature FCM (Firebase Admin SDK) and
-  APNs (`sideshow/apns2`) libraries.
+  definitions from the Chatto proto files, and has a mature FCM integration (the
+  stdlib HTTP implementation of the FCM v1 API replaced the Firebase Admin SDK
+  dependency, which is unavailable offline; APNs is no longer needed in the proxy
+  under FCM-unified).
 - **Foreground notifications via `@capacitor/local-notifications` + badge via native.**
   Chatto's SPA calls `new Notification()` from the main thread for in-app notifications
   (the SW-based path is dead). Capacitor's local-notifications plugin handles this on
@@ -298,12 +309,15 @@ README and store listing (U8/U12) and in any App Store Guideline 4.2 review resp
 - **WS-Gateway deployment target (host, TLS, domain):** v1 runs the proxy as a local/dev
   instance; production deployment (container, TLS, domain, scaling) is deferred. The
   app must support a configurable proxy URL (defaulting to a well-known endpoint).
-- **APNs auth method (certificate vs. JWT `.p8` token):** JWT token auth is recommended
-  (no cert expiry management), but the final choice depends on the Apple Developer
-  account setup, which is deferred to the signing follow-up.
+- **APNs auth method (certificate vs. JWT `.p8` token) — RESOLVED by FCM-unified.** The
+  proxy never touches APNs; the `.p8` APNs Auth Key is generated in the Apple Developer
+  portal (Push Notifications capability) and uploaded in the Firebase console under
+  Cloud Messaging → iOS app. No cert-expiry management in the proxy.
 - **FCM project setup and `google-services.json` / `GoogleService-Info.plist` plumbing:**
-  requires a Firebase project to be created; deferred to implementation but documented
-  as a prerequisite in the push proxy unit.
+  requires a Firebase project to be created; the Android gradle plugin applies
+  conditionally (builds work without the JSON, push doesn't), and the iOS app needs
+  `GoogleService-Info.plist` plus the APNs token forwarding already wired in
+  `AppDelegate.swift`. Documented as a prerequisite in the push proxy unit.
 
 ---
 
@@ -322,8 +336,7 @@ solander-mobile/
 │   ├── cmd/proxy/main.go               # entry point
 │   ├── internal/
 │   │   ├── chatto/                     # Chatto WS client (connect, auth, event loop)
-│   │   ├── fcm/                        # FCM sender (Firebase Admin SDK)
-│   │   ├── apns/                       # APNs sender (sideshow/apns2)
+│   │   ├── fcm/                        # FCM sender (stdlib FCM v1; FCM-unified — both platforms)
 │   │   ├── store/                      # per-user token/connection store (in-memory v1; SQLite follow-up)
 │   │   └── api/                        # HTTP API: register device, register server+token
 │   ├── Dockerfile                      # container image for deployment
@@ -344,7 +357,7 @@ solander-mobile/
 │   │   ├── config.ts                   # server URL + proxy URL get/set via SecureStorage
 │   │   ├── oauth.ts                    # @capawesome/capacitor-oauth wrapper + callback handling
 │   │   ├── notifications.ts            # foreground notification bridge (realtime → local)
-│   │   ├── push.ts                     # FCM/APNs token registration + foreground push handling
+│   │   ├── push.ts                     # FCM token registration + foreground push handling (Firebase messaging)
 │   │   └── media.ts                    # media-abstraction seam (throws unsupported in v1)
 ├── capacitor.config.ts                 # appId, appName, webDir, CapacitorHttp.enabled, plugins
 ├── package.json
@@ -397,10 +410,10 @@ manual IPC, no signal-byte streaming.
 ```
 ┌──────────────┐      register device      ┌──────────────────┐
 │  Solander    │ ─────────────────────────► │  WS-Gateway      │
-│  Mobile app  │  {fcm/apns token,          │  (Go)            │
-│              │   server URL,              │                  │
-│              │   chatto bearer token}     │  per-user+server │
-│              │  (stored in Keychain)      │  WS connections  │
+│  Mobile app  │  {fcm token,              │  (Go)            │
+│              │   server URL,             │                  │
+│              │   chatto bearer token}    │  per-user+server │
+│              │  (stored in Keychain)     │  WS connections  │
 └──────────────┘                            └────────┬─────────┘
                                                      │
                                     opens WS to each │
@@ -413,22 +426,23 @@ manual IPC, no signal-byte streaming.
 │  (per-user   │  notification_dismissed│                  │
 │   WS auth)   │                        │  forwards to:    │
 └──────────────┘                        │  • FCM (Android) │
-                                        │  • APNs (iOS)    │
+                                        │  • FCM → APNs    │
+                                        │    relay (iOS)   │
                                         └────────┬─────────┘
                                                  │
                                                  ▼
                                     ┌──────────────────────┐
-                                    │  FCM / APNs delivers │
-                                    │  push to device      │
+                                    │  FCM delivers push   │
+                                    │  to device           │
                                     └──────────────────────┘
 ```
 
 The proxy stores per-user registrations: `{ userID, serverURL, chattoBearerToken,
 deviceToken, platform}`. On registration, it opens (or reuses) a WebSocket to the
 Chatto server authenticated with the bearer token, listens for
-`notification_created`/`notification_dismissed` events, builds an FCM/APNs payload
+`notification_created`/`notification_dismissed` events, builds an FCM payload
 (title, body, notification_id, room_id, deep-link URL), and sends it. Token revocation
-or app uninstall is handled by FCM/APNs feedback (uninstall → token invalid → proxy
+or app uninstall is handled by FCM feedback (uninstall → token invalid → proxy
 removes registration on next send failure).
 
 ---
@@ -991,9 +1005,10 @@ preference)
   registering the new one (cross-server aggregation is deferred).
 - In-memory store for v1 (no persistence — registrations are lost on proxy restart,
   which is acceptable for dev; the app re-registers on launch).
-- Config via env vars: `PORT` (default 8080), `FCM_CREDENTIALS_PATH` (path to Firebase
-  service account JSON), `APNS_KEY_PATH` / `APNS_KEY_ID` / `APNS_TEAM_ID` /
-  `APNS_TOPIC` (for APNs JWT auth).
+- Config via env vars: `PORT` (default 8080), `PROXY_API_KEY`, and
+  `FCM_CREDENTIALS_PATH` (path to the Firebase service-account JSON). FCM-unified:
+  there are NO APNs env vars — the proxy never talks to APNs (iOS delivers via
+  FCM's APNs relay; the `.p8` lives in the Firebase console).
 - Basic auth or shared secret for the registration API (env var `PROXY_API_KEY`); the
   app sends this key in the `Authorization` header.
 
@@ -1016,7 +1031,7 @@ preference)
 
 **Goal:** Implement the Go WebSocket client that connects to a Chatto server as a user
 (bearer token), receives realtime events, and forwards `notification_created` /
-`notification_dismissed` to the FCM/APNs senders.
+`notification_dismissed` to the FCM sender.
 
 **Requirements:** R7
 
@@ -1027,13 +1042,30 @@ preference)
 - Create: `proxy/internal/chatto/client.go` (WebSocket client: connect, send
   `RealtimeClientHello` with bearer token, receive protobuf frames, decode
   notification events)
-- Create: `proxy/internal/chatto/proto/` (generated Go bindings from Chatto's
-  `proto/chatto/realtime/v1/realtime.proto` and `proto/chatto/core/v1/*.proto` —
-  use `buf generate` or `protoc`)
+- Create: `proxy/internal/chatto/proto.go` (HAND-ROLLED protobuf wire code —
+  `protoc`/`buf` and `protoc-gen-go` were unavailable offline; the realtime frame
+  format was verified live against a Chatto 0.4.8 server)
 - Create: `proxy/internal/chatto/events.go` (event type constants and dispatch)
-- Create: `proxy/internal/fcm/sender.go` (Firebase Admin SDK `SendEachForMulticast`)
-- Create: `proxy/internal/apns/sender.go` (`sideshow/apns2` JWT token client)
+- Create: `proxy/internal/fcm/sender.go` (stdlib FCM v1 HTTP sender — JWT RS256
+  service-account auth + `messages:send`; the Firebase Admin SDK is unavailable
+  offline and the stdlib implementation removes that dependency)
 - Create: `proxy/internal/chatto/client_test.go`
+
+**Execution notes (actual implementation):**
+
+- The plan originally named protoc-generated bindings (`buf`/`protoc`) and the
+  Firebase Admin SDK + `sideshow/apns2`; those were unavailable in the offline build
+  environment, so the implementation hand-rolls the protobuf wire code in
+  `proxy/internal/chatto/proto.go` and implements FCM v1 directly with the Go stdlib.
+- **FCM-unified (Path B, user decision):** the APNs sender (`apns/sender.go`) is
+  DELETED — the proxy talks to FCM only, for both platforms (iOS via FCM's APNs
+  relay). No `APNS_*` env vars.
+- The realtime WS frame format was verified against a LIVE Chatto 0.4.8 server: each
+  WS message is ONE bare binary protobuf frame (`RealtimeClientFrame`/`RealtimeServerFrame`
+  `.toBinary()`), NOT length-prefixed; `eventBus.svelte.ts` is the authoritative client
+  module. The proxy sends `hello` then `subscribe_events` and decodes the projection
+  stream (`notifications_replace` operations with `change.action` CREATED/DISMISSED +
+  `silent`), with identity binding (`viewer_upsert`) enforced on every projection event.
 
 **Approach:**
 
@@ -1047,39 +1079,34 @@ preference)
   upstream and are NOT emitted by current servers — pin a minimum Chatto server version
   for proxy compatibility.)
 - On a CREATED notification (with `silent: false`), build a push payload:
-  `{title, body, data: {notificationID, roomID, eventID, deepLinkURL}, badge: appBadge}`
-  and send to FCM (Android devices) and APNs (iOS devices) for the user's
-  registrations. `appBadge` is derived from the projection's per-server unread counts
+  `{notification: {title, body}, data: {notificationID, roomID, eventID}, badge via
+  appBadge}` and send to FCM for the user's registrations. FCM delivers the
+  notification-message to the tray on both platforms (Android natively; iOS via the
+  APNs relay), and the app renders it locally in the foreground (U6 bridge, deduped).
+  `appBadge` is derived from the projection's per-server unread counts
   (`room_counts`), and the baseline is re-synced after every (re)connect — the proxy
   only sees live events from the moment its WS connects.
 - On a DISMISSED operation, send a dismiss payload (FCM `data` with
-  `action: dismiss`; APNs `apns-collapse-id` for collapse) so the app can cancel the
-  local notification.
+  `action: dismiss`) so the app can cancel the local notification.
 - Reconnect on WebSocket close with exponential backoff (cap 60s) for transient
   disconnects. Distinguish WS auth failures (`RealtimeError`/`RealtimeClose`, 401, or
   authentication close codes) from network close: on auth failure, stop reconnecting
   and drop the registration — retrying with a dead bearer token silently kills push
   until the user reopens the app.
-- FCM sender: `SendEachForMulticast` (up to 500 tokens per call; v1 unlikely to exceed).
-- APNs sender: `sideshow/apns2` with JWT token auth (`.p8` key), topic = app bundle ID.
+- FCM sender: FCM v1 `messages:send`, one token per request (v1 device counts are
+  far below the 500/multicast ceiling; batching is a follow-up if needed).
 
-**Execution note:** The protobuf generation step requires the Chatto proto files;
-either vendor them from the upstream repo or reference the `fetch-frontend` clone.
-The realtime WS frame format (a length-prefixed header + protobuf body, matching
-`proto/chatto/realtime/v1/realtime.proto`) is readable source in the vendored clone —
-the authoritative client module is `lib/state/server/eventBus.svelte.ts` (NOT
-`realtime.svelte.ts`, which does not exist upstream). This is a Phase 2 entry gate run
-against a real Chatto server, not a time-boxed source-reading spike. The gate verifies:
-(a) the server accepts a second per-user WS while the app is connected, (b) the SPA
-bearer token authenticates the realtime handshake, and (c) connections survive idle
-periods. The JSON-over-WS shim and tap-the-compiled-client fallbacks are NOT viable:
-the former requires server-side cooperation the no-fork scope forbids, and the latter
-is TypeScript that cannot run in a Go proxy.
+**Execution note (superseded by the live gate):** the original plan described a
+Phase 2 entry gate verifying (a) a second per-user WS is accepted, (b) the SPA bearer
+token authenticates the realtime handshake, and (c) connections survive idle periods.
+This gate PASSED against a live Chatto 0.4.8 server (see the U10 commit history); the
+frame format assumption it referenced ("length-prefixed header + protobuf body") was
+wrong — the authoritative client module is `lib/state/server/eventBus.svelte.ts` and
+frames are bare protobuf.
 
 **Test scenarios:**
 
-- Happy path: `notification_created` event → FCM + APNs senders called with correct
-  payload.
+- Happy path: notification event → FCM sender called with the correct payload.
 - Happy path: `notification_dismissed` event → dismiss payload sent.
 - Edge case: `silent: true` notification → not forwarded (respects DND/silent).
 - Error path: WS disconnect → reconnect with backoff.
@@ -1096,9 +1123,9 @@ is TypeScript that cannot run in a Go proxy.
 
 ### U11. App-side push registration + foreground push handling
 
-**Goal:** The app obtains an FCM/APNs device token, registers it with the WS-Gateway
-proxy alongside the user's Chatto bearer token and server URL (all via SecureStorage),
-and handles foreground push deliveries.
+**Goal:** The app obtains an FCM device token (both platforms — FCM-unified),
+registers it with the WS-Gateway proxy alongside the user's Chatto bearer token and
+server URL (all via SecureStorage), and handles foreground push deliveries.
 
 **Requirements:** R8, R3 (proxy URL config)
 
@@ -1107,9 +1134,9 @@ U10 (proxy forwards events)
 
 **Files:**
 
-- Create: `src/lib/push.ts` (`registerForPush`: request permission, get device token
-  via `@capacitor/push-notifications`, POST to proxy `/register`; `unregisterForPush`:
-  POST to proxy `/unregister` on sign-out)
+- Create: `src/lib/push.ts` (`registerForPush`: request permission, get the FCM
+  token via `@capacitor-firebase/messaging`, POST to proxy `/register`;
+  `unregisterForPush`: POST to proxy `/unregister` on sign-out)
 - Modify: `src/lib/config.ts` (add `getProxyUrl`/`setProxyUrl` via SecureStorage;
   default to a well-known proxy endpoint, configurable in settings)
 - Modify: `src/shell/solander-mobile-runtime.ts` (call `registerForPush` after
@@ -1119,14 +1146,15 @@ U10 (proxy forwards events)
 
 **Approach:**
 
-- `@capacitor/push-notifications` handles FCM (Android) and APNs (iOS) token
-  registration natively. Requires `google-services.json` (Android) and
-  `GoogleService-Info.plist` (iOS) — Firebase project setup is a documented
-  prerequisite.
+- `@capacitor-firebase/messaging` registers FCM tokens on BOTH platforms (FCM-unified;
+  on iOS the Firebase SDK exchanges the APNs token for an FCM token — the
+  `AppDelegate.swift` forwarding methods are already wired). Requires
+  `google-services.json` (Android) and `GoogleService-Info.plist` (iOS) — Firebase
+  project setup is a documented prerequisite.
 - On sign-in success (detected via the SPA's auth state or the OAuth callback in U4),
-  call `PushNotifications.requestPermissions()` → `PushNotifications.register()` →
-  listen for `registration` event to get the device token → POST to proxy `/register`
-  with `{userID, serverURL, chattoBearerToken, deviceToken, platform}`.
+  call `Messaging.requestPermissions()` → `Messaging.getToken()` (returns the FCM
+  token directly) → POST to proxy `/register` with
+  `{userID, serverURL, chattoBearerToken, deviceToken, platform: "fcm"}`.
 - The `chattoBearerToken` comes from SecureStorage, populated by the token-capture
   seam added in U4: the runtime's fetch override intercepts the SPA's `/oauth/token`
   POST (or the realtime WS handshake frame) and persists the access token to
@@ -1137,16 +1165,17 @@ U10 (proxy forwards events)
   by the U4 fetch-override seam) or the app returns to the foreground, re-POST
   `/register` with the current token so the proxy's stored credential never goes stale
   (see U10 auth-failure handling).
-- Treat the push plugin's `registration` event as a device-token-refresh signal:
-  re-POST `/register` whenever a new FCM/APNs token arrives (app reinstall, data
+- Treat the plugin's `tokenReceived` event as a device-token-refresh signal:
+  re-POST `/register` whenever a new FCM token arrives (app reinstall, data
   clear, Play services update), not only at initial sign-in — otherwise the proxy's
   invalid-token cleanup deletes the registration with nothing to re-register it.
-- Listen for `pushNotificationReceived` (foreground) → route to U6's local
+- Listen for `notificationReceived` (foreground) → route to U6's local
   notification bridge (so foreground pushes look the same as realtime-derived
   notifications); while the realtime WS is live, foreground pushes are ignored (U6
-  dedupe rule). Tap handling routes through the shared pending-deep-link buffer defined
-  in U6.
-- Listen for `pushNotificationActionPerformed` (background/tap) → deep-link to the
+  dedupe rule). FCM notification-messages auto-display in the tray when the app is
+  backgrounded/killed on both platforms. Tap handling routes through the shared
+  pending-deep-link buffer defined in U6.
+- Listen for `notificationActionPerformed` (background/tap) → deep-link to the
   channel.
 - On sign-out (detected by watching the SPA's auth state via the runtime bridge), POST
   to proxy `/unregister` to stop push for that user+device, then wipe the SecureStorage
@@ -1155,10 +1184,10 @@ U10 (proxy forwards events)
 
 **Execution note:** Firebase project creation and `google-services.json` /
 `GoogleService-Info.plist` plumbing is a prerequisite that must be documented but
-can use a dev Firebase project for v1. The APNs auth key (`.p8`) must be generated
-in the Apple Developer portal and provided to the proxy — this depends on the
-deferred Apple Developer Program enrollment, so v1 push testing may be Android-first
-(FCM) with iOS push validated once signing is set up.
+can use a dev Firebase project for v1. The APNs `.p8` auth key is generated in the
+Apple Developer portal and uploaded to the FIREBASE CONSOLE (Cloud Messaging → iOS
+app) — it never reaches the proxy (FCM-unified). iOS push validation waits for
+signing setup; Android (FCM) can be validated first with a dev Firebase project.
 
 **Test scenarios:**
 
@@ -1192,7 +1221,7 @@ endpoint).
 **Files:**
 
 - Create: `proxy/README.md` (deployment guide: Docker, env vars, FCM credentials,
-  APNs key, TLS via reverse proxy)
+  Firebase setup, TLS via reverse proxy)
 - Create: `proxy/docker-compose.yml` (single-instance dev deployment)
 - Create: `src/shell/settings.html` (settings UI: proxy URL field + change-server
   entry, persisted via `config.setProxyUrl` / `config.clearServerUrl`)
@@ -1200,8 +1229,10 @@ endpoint).
 **Approach:**
 
 - `proxy/README.md` covers: building the Go binary, Docker deployment, env var
-  reference, Firebase service account JSON placement, APNs `.p8` key placement, TLS
-  via Caddy/nginx reverse proxy, and the registration API contract.
+  reference, Firebase service account JSON placement, TLS via Caddy/nginx reverse
+  proxy, and the registration API contract. FCM-unified: the only credential is the
+  Firebase service account; the APNs `.p8` is uploaded in the Firebase console, not
+  the proxy.
 - A native settings route is registered as `solander://settings` (surfaced from the
   SPA) and renders `src/shell/settings.html`, letting the user configure the proxy URL
   and change the server. The proxy URL defaults to a user-configured value (a vendor

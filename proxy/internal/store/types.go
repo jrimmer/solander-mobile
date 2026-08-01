@@ -14,8 +14,8 @@ type Registration struct {
 	UserID            string    `json:"userID"`
 	ServerURL         string    `json:"serverURL"`
 	ChattoBearerToken string    `json:"chattoBearerToken"`
-	DeviceToken       string    `json:"deviceToken"` // FCM or APNs token
-	Platform          string    `json:"platform"`    // "fcm" | "apns"
+	DeviceToken       string    `json:"deviceToken"` // FCM token (both platforms)
+	Platform          string    `json:"platform"`    // "fcm" (informational; FCM-unified)
 	RegisteredAt      time.Time `json:"registeredAt"`
 	// ExpiresAt is the TTL backstop (review residual fix): a registration the
 	// app never re-registers (uninstall, lost token, dead client) is swept by

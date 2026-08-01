@@ -5,8 +5,8 @@ Solander Mobile is a thin, standalone mobile wrapper around the excellent
 [Capacitor 7](https://capacitorjs.com). It runs the pinned Chatto SPA in a
 native WebView on **iOS and Android** and adapts the SPA to the Capacitor
 webview origin with a runtime injection layer, plus a companion **WS-Gateway
-push proxy** (Go) that delivers background push via FCM (Android) and APNs
-(iOS).
+push proxy** (Go) that delivers background push via **FCM only** — Android
+natively, iOS via FCM's APNs relay (FCM-unified, one sender).
 
 > **Attribution:** Solander Mobile wraps the Chatto frontend, which is
 > Apache-2.0 licensed by the Chatto team. This project is an independent
@@ -51,8 +51,9 @@ plan; a media-abstraction seam (`src/lib/media.ts`) throws `unsupported` in v1.
                                                       ▼
                            ┌────────────────────────────────────┐
                            │  WS-Gateway push proxy (Go)        │
-                           │  per-user WS → FCM (Android) /     │
-                           │  APNs (iOS)                        │
+                           │  per-user WS → FCM                 │
+                           │  (Android native / iOS via APNs    │
+                           │   relay; .p8 in Firebase console)  │
                            └────────────────────────────────────┘
 ```
 
@@ -91,8 +92,27 @@ SPA to copy it instead.
 Background push requires the WS-Gateway proxy: Chatto's server only supports
 Web Push/VAPID, not FCM/APNs, and iOS cannot keep a WebSocket alive in the
 background. See `proxy/README.md` for deployment (Docker, env vars, TLS,
-Firebase/APNs credential setup) and the registration API contract. The proxy
-URL is configurable in the app's settings screen (`solander://settings`).
+Firebase setup) and the registration API contract. The proxy URL is
+configurable in the app's settings screen (`solander://settings`).
+
+### Firebase (push prerequisites)
+
+One Firebase project serves both platforms — the app registers **FCM tokens**
+on Android and iOS; the proxy sends to FCM only, and FCM relays to APNs on
+iOS using the APNs `.p8` key uploaded in the Firebase console.
+
+1. Create a Firebase project (Spark free tier is fine).
+2. **Android** — add app `com.solander.mobile`, download `google-services.json`
+   to `android/app/` (the gradle plugin applies conditionally; builds work
+   without it, push doesn't).
+3. **iOS** — add app `com.solander.mobile`, download `GoogleService-Info.plist`
+   to `ios/App/App/`. The iOS app needs the APNs token forwarding already
+   wired in `AppDelegate.swift`.
+4. **Apple** — generate an APNs Auth Key (`.p8`, Push Notifications
+   capability) in the Apple Developer portal and upload it in Firebase
+   (Project settings → Cloud Messaging → iOS app).
+5. **Proxy** — generate a Firebase service-account private key and point
+   `FCM_CREDENTIALS_PATH` at it (see `proxy/README.md`).
 
 ## Signing & store submission
 

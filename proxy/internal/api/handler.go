@@ -86,7 +86,7 @@ func (h *Handler) withAuth(next http.Handler) http.Handler {
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
-	if !h.limiter.allow(r.RemoteAddr) {
+	if !h.limiter.allow(remoteIP(r.RemoteAddr)) {
 		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	}
@@ -103,6 +103,8 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Platform != "fcm" && req.Platform != "apns" {
+		// FCM-unified: the app always sends "fcm" (iOS registers FCM tokens
+		// too); "apns" is accepted for back-compat and treated identically.
 		writeError(w, http.StatusBadRequest, "platform must be 'fcm' or 'apns'")
 		return
 	}

@@ -1,9 +1,13 @@
 /**
  * App-side push registration (U11).
  *
- * Flow: request permission → PushNotifications.register() → 'registration'
- * event delivers the FCM/APNs device token → POST the proxy `/register` with
- * { userID, serverURL, chattoBearerToken, deviceToken, platform }.
+ * Push architecture: FCM-unified (Path B). Both platforms register FCM
+ * tokens via @capacitor-firebase/messaging; iOS delivery is FCM→APNs relay
+ * (the APNs .p8 key lives in the Firebase console, not the proxy).
+ *
+ * Flow: request permission → Messaging.getToken() → FCM token → POST the
+ * proxy `/register` with { userID, serverURL, chattoBearerToken, deviceToken,
+ * platform: "fcm" }.
  *
  * Review fixes applied:
  *  - The bearer token comes from SecureStorage, populated by the U4
@@ -11,8 +15,8 @@
  *    runtime signals this module via __SOLANDER_PUSH_BRIDGE__.onBearerToken
  *    on sign-in AND on every token refresh — the proxy's stored credential
  *    never goes stale (proxy-side auth failure handling is in U10).
- *  - The push plugin's `registration` event is treated as a token-refresh
- *    signal: every new device token re-POSTs /register (app reinstall, data
+ *  - The plugin's `tokenReceived` event is treated as a token-refresh
+ *    signal: every new FCM token re-POSTs /register (app reinstall, data
  *    clear, Play services update).
  *  - Sign-out: watch the SPA auth state via the runtime bridge, POST
  *    /unregister, wipe SecureStorage bearer token + server URL, let the boot
@@ -37,37 +41,32 @@ import { handleForegroundPush, bufferPendingDeepLink } from "./notifications";
 // REAL /unregister (the plugin exposes it only via the registration event).
 const DEVICE_TOKEN_KEY = "solander-device-token";
 
-type PushNotificationsPlugin = {
+/**
+ * The Firebase Messaging plugin surface (FCM-unified, Path B). Obtained
+ * lazily from Capacitor.Plugins.FirebaseMessaging — nothing statically
+ * imports the plugin package (type-only imports are erased by esbuild), so
+ * specs run without the native plugin.
+ */
+type MessagingPlugin = {
 	requestPermissions: () => Promise<{ receive?: string }>;
-	register: () => Promise<void>;
+	getToken: () => Promise<{ token?: string }>;
 	addListener: (
 		event: string,
 		cb: (e: {
-			value?: string;
-			data?: Record<string, unknown>;
-			notification?: Record<string, unknown>;
+			token?: string;
+			notification?: { title?: string; body?: string; data?: unknown };
 		}) => void,
 	) => Promise<unknown>;
 };
 
-function getPushPlugin(): PushNotificationsPlugin | null {
+function getMessagingPlugin(): MessagingPlugin | null {
 	const capacitor = (globalThis as Record<string, unknown>).Capacitor as
 		| { Plugins?: Record<string, unknown>; getPlatform?: () => string }
 		| undefined;
 	return (
-		(capacitor?.Plugins?.PushNotifications as
-			| PushNotificationsPlugin
-			| undefined) ?? null
+		(capacitor?.Plugins?.FirebaseMessaging as MessagingPlugin | undefined) ??
+		null
 	);
-}
-
-function getPlatform(): string {
-	const capacitor = (globalThis as Record<string, unknown>).Capacitor as
-		| { getPlatform?: () => string }
-		| undefined;
-	return typeof capacitor?.getPlatform === "function"
-		? capacitor.getPlatform()
-		: "web";
 }
 
 export interface PushUser {
@@ -86,11 +85,11 @@ export async function registerForPush(
 	registered: boolean;
 	reason?: string;
 }> {
-	const plugin = getPushPlugin();
+	const plugin = getMessagingPlugin();
 	if (!plugin) {
 		return {
 			registered: false,
-			reason: "PushNotifications plugin unavailable",
+			reason: "FirebaseMessaging plugin unavailable",
 		};
 	}
 
@@ -113,10 +112,20 @@ export async function registerForPush(
 		return { registered: false, reason: "permission request failed" };
 	}
 
-	await plugin.register();
-	// The 'registration' listener (installed by registerPushListener) handles
-	// the token and re-POSTs on every refresh.
-	return { registered: true };
+	// getToken() returns the FCM token directly (deterministic first
+	// registration); the tokenReceived listener below covers rotation.
+	try {
+		const { token } = await plugin.getToken();
+		if (!token) {
+			return { registered: false, reason: "no token from Firebase" };
+		}
+		persistDeviceToken(token);
+		await postRegister(token, getUser);
+		return { registered: true };
+	} catch (e) {
+		console.warn("push: getToken failed:", e);
+		return { registered: false, reason: "getToken failed" };
+	}
 }
 
 let tokenListenerInstalled = false;
@@ -133,35 +142,34 @@ export function resetPushModule(): void {
 export function installPushListeners(
 	getUser: () => Promise<PushUser | null>,
 ): void {
-	const plugin = getPushPlugin();
+	const plugin = getMessagingPlugin();
 	if (!plugin || tokenListenerInstalled) return;
 	tokenListenerInstalled = true;
 
+	// FCM token issued/rotated → (re-)register with the proxy.
 	plugin
-		.addListener("registration", async (event) => {
-			const token = event.value;
+		.addListener("tokenReceived", async (event) => {
+			const token = event.token;
 			if (!token) return;
 			persistDeviceToken(token);
 			await postRegister(token, getUser);
 		})
 		.catch((e) => {
-			console.warn("push: registration listener failed:", e);
+			console.warn("push: token listener failed:", e);
 		});
 
-	plugin
-		.addListener("registrationError", (event) => {
-			console.warn("push: registration error:", event.data ?? event);
-		})
-		.catch(() => {});
-
 	// Foreground push → U6 bridge (deduped against the realtime-WS path).
+	// FCM delivers notification-messages to the tray when backgrounded/killed;
+	// in the foreground the OS does NOT display, so we render locally.
 	plugin
-		.addListener("pushNotificationReceived", (event) => {
-			const data = event.data ?? {};
+		.addListener("notificationReceived", (event) => {
+			const notification = event.notification ?? {};
+			const data =
+				(notification.data as Record<string, unknown> | undefined) ?? {};
 			void handleForegroundPush({
 				notificationId: asString(data.notificationID),
-				title: asString(data.title),
-				body: asString(data.body),
+				title: asString(notification.title ?? data.title),
+				body: asString(notification.body ?? data.body),
 				roomId: asString(data.roomID),
 				eventId: asString(data.eventID),
 			});
@@ -172,11 +180,11 @@ export function installPushListeners(
 
 	// Background/tap → shared pending-deep-link buffer (U6).
 	plugin
-		.addListener("pushNotificationActionPerformed", (event) => {
-			const extra = event.notification?.data as
-				| Record<string, unknown>
-				| undefined;
-			const roomId = asString(extra?.roomID ?? extra?.roomId);
+		.addListener("notificationActionPerformed", (event) => {
+			const extra =
+				(event.notification?.data as Record<string, unknown> | undefined) ??
+				{};
+			const roomId = asString(extra.roomID ?? extra.roomId);
 			const serverUrl = localStorage.getItem(SERVER_URL_KEY) ?? "";
 			if (roomId && serverUrl) {
 				bufferPendingDeepLink(
@@ -226,7 +234,9 @@ async function postRegister(
 		serverURL: user.serverURL,
 		chattoBearerToken: bearerToken,
 		deviceToken,
-		platform: getPlatform() === "ios" ? "apns" : "fcm",
+		// FCM-unified: both platforms register FCM tokens. iOS tokens are
+		// delivered via FCM→APNs relay; the platform field is informational.
+		platform: "fcm",
 	};
 	try {
 		const resp = await fetch(`${proxyUrl}/register`, {
@@ -253,7 +263,7 @@ async function authHeaders(): Promise<Record<string, string>> {
 }
 
 export async function unregisterForPush(): Promise<void> {
-	const plugin = getPushPlugin();
+	const plugin = getMessagingPlugin();
 	const proxyUrl = await getProxyUrl();
 	const deviceToken = readDeviceToken();
 	if (plugin && proxyUrl && deviceToken) {

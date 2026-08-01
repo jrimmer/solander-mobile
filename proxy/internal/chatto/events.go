@@ -12,8 +12,10 @@ const (
 )
 
 // NotificationEvent is the proxy-facing notification transition forwarded to
-// FCM/APNs. appBadge is the summed per-room notification count from the
-// enclosing projection replacement (badge source — review fix).
+// FCM (FCM-unified: one sender serves both Android and iOS — iOS tokens are
+// FCM tokens that FCM relays to APNs). appBadge is the summed per-room
+// notification count from the enclosing projection replacement (badge source
+// — review fix).
 type NotificationEvent struct {
 	NotificationID string
 	RoomID         string
@@ -36,48 +38,39 @@ func (f SenderFunc) Send(token string, ev *NotificationEvent) error {
 	return f(token, ev)
 }
 
-// Dispatcher fans out a notification event to the device registrations that
-// match the sender's platform.
+// Dispatcher fans out a notification event to every registered device of the
+// user via the single FCM sender (Path B / FCM-unified decision). The sender
+// is optional — a proxy without credentials holds registrations and logs.
 type Dispatcher struct {
-	FCM  Sender // Android
-	APNs Sender // iOS
+	FCM Sender // both platforms (Android natively, iOS via FCM→APNs relay)
 	// Registry returns the device tokens for a user (injected by the proxy).
 	Registry func(userID string) []Device
 }
 
 // Device is a registered device for a user.
 type Device struct {
-	Platform    string // "fcm" | "apns"
+	Platform    string // "fcm" (both platforms register FCM tokens; informational)
 	DeviceToken string
 }
 
-// Dispatch sends the event to every matching device of the user.
+// Dispatch sends the event to every registered device of the user.
 func (d *Dispatcher) Dispatch(userID string, ev *NotificationEvent) {
 	if d.Registry == nil {
 		return
 	}
 	for _, dev := range d.Registry(userID) {
-		switch dev.Platform {
-		case "fcm":
-			if d.FCM != nil {
-				if err := d.FCM.Send(dev.DeviceToken, ev); err != nil {
-					// FCM invalid-token feedback removes the registration
-					// (handled by the proxy's error hook — see Store).
-					d.onSendError(dev, err)
-				}
-			}
-		case "apns":
-			if d.APNs != nil {
-				if err := d.APNs.Send(dev.DeviceToken, ev); err != nil {
-					d.onSendError(dev, err)
-				}
+		if d.FCM != nil {
+			if err := d.FCM.Send(dev.DeviceToken, ev); err != nil {
+				// FCM invalid-token feedback removes the registration
+				// (handled by the proxy's error hook — see Store).
+				d.onSendError(dev, err)
 			}
 		}
 	}
 }
 
 // onSendError is a hook the proxy sets to drop registrations whose device
-// token is invalid (FCM/APNs feedback — uninstall → token invalid → remove).
+// token is invalid (FCM feedback — uninstall → token invalid → remove).
 var onSendErrorHook func(dev Device, err error)
 
 func (d *Dispatcher) onSendError(dev Device, err error) {
@@ -99,9 +92,6 @@ func IsInvalidToken(err error) bool {
 	for _, marker := range []string{
 		"InvalidRegistration", // FCM legacy
 		"UNREGISTERED",        // FCM v1
-		"BadDeviceToken",      // APNs
-		"Unregistered",        // APNs
-		"DeviceTokenNotForTopic",
 	} {
 		if contains(err.Error(), marker) {
 			return true
