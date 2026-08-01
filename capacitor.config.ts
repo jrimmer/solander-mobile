@@ -14,10 +14,12 @@ const config: CapacitorConfig = {
 		CapacitorHttp: {
 			enabled: true,
 		},
-		// Allow future WebRTC media streams (blob: / mediastream:) without a
-		// reconfig; voice/video itself is deferred to the LiveKit follow-up.
-		// iOS usage descriptions + Android CAMERA/RECORD_AUDIO permissions are
-		// intentionally NOT declared in v1 — no code path exercises them.
+// Future WebRTC: CSP `media-src 'self' blob: mediastream:` allowance is
+		// intentionally NOT injected into the SPA's index.html in v1 — merging
+		// into SvelteKit's existing CSP meta is deferred to the LiveKit follow-up
+		// (a botched merge would break the app). Same for iOS usage descriptions
+		// and Android CAMERA/RECORD_AUDIO permissions: no v1 code path exercises
+		// them, and unused permission declarations invite store-review friction.
 		CapacitorWebView: {
 			scrollEnabled: true,
 		},
