@@ -25,20 +25,29 @@ const SERVER_URL_KEY = "solander-server-url";
 interface BootEnv {
 	env: Record<string, unknown>;
 	localStorage: Map<string, string>;
-	secureStorage: Map<string, string>;
 	replace: ReturnType<typeof vi.fn>;
 	reload: ReturnType<typeof vi.fn>;
 	body: { appendChild: ReturnType<typeof vi.fn> };
 }
+
+// The bundled boot-guard includes @aparajita/capacitor-secure-storage (via
+// config.ts), whose registerPlugin() populates Capacitor.Plugins.SecureStorage
+// at bundle-eval time. In this webview-less env the platform resolves to
+// 'web', so the plugin's web implementation reads localStorage with the
+// 'capacitor-storage_' prefix and JSON-encodes values — seed that instead of
+// mocking the plugin object.
+const SECURE_STORAGE_PREFIX = "capacitor-storage_";
 
 function createBootEnv(opts: {
 	serverUrl?: string | null;
 	runtime?: { runtimeReady: boolean; runtimeError?: string | null } | null;
 }): BootEnv {
 	const localStorage = new Map<string, string>();
-	const secureStorage = new Map<string, string>();
 	if (opts.serverUrl !== undefined && opts.serverUrl !== null) {
-		secureStorage.set(SERVER_URL_KEY, opts.serverUrl);
+		localStorage.set(
+			SECURE_STORAGE_PREFIX + SERVER_URL_KEY,
+			JSON.stringify(opts.serverUrl),
+		);
 	}
 	const replace = vi.fn();
 	const reload = vi.fn();
@@ -51,19 +60,7 @@ function createBootEnv(opts: {
 			removeItem: (key: string) => localStorage.delete(key),
 		},
 		Capacitor: {
-			Plugins: {
-				SecureStorage: {
-					get: async (key: string) => ({
-						value: secureStorage.get(key) ?? null,
-					}),
-					set: async (key: string, value: string) => {
-						secureStorage.set(key, value);
-					},
-					remove: async (key: string) => {
-						secureStorage.delete(key);
-					},
-				},
-			},
+			Plugins: {},
 		},
 		window: {} as Record<string, unknown>,
 		document: {
@@ -114,7 +111,7 @@ function createBootEnv(opts: {
 		env.setTimeout,
 	);
 
-	return { env, localStorage, secureStorage, replace, reload, body };
+	return { env, localStorage, replace, reload, body };
 }
 
 describe("boot-guard", () => {

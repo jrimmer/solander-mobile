@@ -170,11 +170,11 @@ if (!hasVendor) {
           return;
         }
         var url = await Promise.race([
-          storage.get({ key: 'solander-server-url' }),
+          storage.get('solander-server-url'),
           new Promise(function(_, reject) { setTimeout(function() { reject(new Error('storage timeout')); }, 3000); })
         ]);
-        if (url && url.value) {
-          localStorage.setItem('solander-server-url', url.value);
+        if (url) {
+          localStorage.setItem('solander-server-url', url);
           window.location.replace('index.html');
         } else {
           window.location.replace('server-picker.html');

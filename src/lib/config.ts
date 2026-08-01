@@ -7,13 +7,15 @@
  *   solander-bearer-token — the Chatto bearer token (SecureStorage ONLY —
  *                           never mirrored to localStorage for security)
  *
- * SecureStorage is obtained lazily from `Capacitor.Plugins.SecureStorage`
- * (@aparajita/capacitor-secure-storage registers itself there; the direct
- * package import is a drop-in replacement once it is installed — the plan
- * targets it, but the lazy-global access keeps this module bundleable and
- * unit-testable offline). Tests inject a fake provider via
- * `setSecureStorageProvider()`.
+ * SecureStorage access: the shell bundles (boot-guard, server-picker,
+ * settings) all import this module, and this direct import makes esbuild
+ * bundle @aparajita/capacitor-secure-storage into each — whose
+ * registerPlugin() call populates Capacitor.Plugins.SecureStorage at
+ * bundle-eval time. Without it the plugin is never registered and every
+ * read throws (plan U3 requirement, previously unimplemented). Tests
+ * inject a fake provider via `setSecureStorageProvider()`.
  */
+import { SecureStorage } from "@aparajita/capacitor-secure-storage";
 
 export const SERVER_URL_KEY = "solander-server-url";
 export const PROXY_URL_KEY = "solander-proxy-url";
@@ -21,9 +23,9 @@ export const PROXY_API_KEY = "solander-proxy-api-key";
 export const BEARER_TOKEN_KEY = "solander-bearer-token";
 
 export interface SecureStorageProvider {
-	get: (key: string) => Promise<{ value: string | null }>;
+	get: (key: string) => Promise<string | null>;
 	set: (key: string, value: string) => Promise<void>;
-	remove: (key: string) => Promise<void>;
+	remove: (key: string) => Promise<boolean>;
 }
 
 let providerOverride: SecureStorageProvider | null = null;
@@ -37,18 +39,10 @@ export function setSecureStorageProvider(
 
 function getSecureStorage(): SecureStorageProvider {
 	if (providerOverride) return providerOverride;
-	const capacitor = (globalThis as Record<string, unknown>).Capacitor as
-		| { Plugins?: Record<string, unknown> }
-		| undefined;
-	const plugin = capacitor?.Plugins?.SecureStorage as
-		| SecureStorageProvider
-		| undefined;
-	if (!plugin || typeof plugin.get !== "function") {
-		throw new Error(
-			"SecureStorage plugin unavailable (Capacitor.Plugins.SecureStorage)",
-		);
-	}
-	return plugin;
+	// The imported proxy IS Capacitor.Plugins.SecureStorage (registerPlugin
+	// assigns it there); using the direct import avoids depending on the
+	// lazy global existing at call time.
+	return SecureStorage as unknown as SecureStorageProvider;
 }
 
 /** Storage for the SPA runtime's synchronous serverUrl getter. */
@@ -63,7 +57,7 @@ function mirrorToLocalStorage(key: string, value: string | null) {
 // --- Server URL ---
 
 export async function getServerUrl(): Promise<string | null> {
-	const { value } = await getSecureStorage().get(SERVER_URL_KEY);
+	const value = await getSecureStorage().get(SERVER_URL_KEY);
 	if (value) mirrorToLocalStorage(SERVER_URL_KEY, value);
 	return value ?? null;
 }
@@ -83,7 +77,7 @@ export async function clearServerUrl(): Promise<void> {
 // --- Proxy URL ---
 
 export async function getProxyUrl(): Promise<string | null> {
-	const { value } = await getSecureStorage().get(PROXY_URL_KEY);
+	const value = await getSecureStorage().get(PROXY_URL_KEY);
 	return value ?? null;
 }
 
@@ -103,7 +97,7 @@ export async function clearProxyUrl(): Promise<void> {
 // proxy credentials are the documented follow-up (plan U9 review).
 
 export async function getProxyApiKey(): Promise<string | null> {
-	const { value } = await getSecureStorage().get(PROXY_API_KEY);
+	const value = await getSecureStorage().get(PROXY_API_KEY);
 	return value ?? null;
 }
 
@@ -132,7 +126,7 @@ function enforceHttps(url: string, label: string): void {
 // --- Bearer token (SecureStorage only) ---
 
 export async function getBearerToken(): Promise<string | null> {
-	const { value } = await getSecureStorage().get(BEARER_TOKEN_KEY);
+	const value = await getSecureStorage().get(BEARER_TOKEN_KEY);
 	return value ?? null;
 }
 

@@ -66,12 +66,14 @@ beforeEach(() => {
 	});
 
 	setSecureStorageProvider({
-		get: async (k: string) => ({ value: secureStore.get(k) ?? null }),
+		get: async (k: string) => secureStore.get(k) ?? null,
 		set: async (k: string, v: string) => {
 			secureStore.set(k, v);
 		},
 		remove: async (k: string) => {
+			const existed = secureStore.has(k);
 			secureStore.delete(k);
+			return existed;
 		},
 	});
 });

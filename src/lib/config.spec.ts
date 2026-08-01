@@ -25,12 +25,14 @@ import {
 const store = new Map<string, string>();
 
 const fakeProvider = {
-	get: vi.fn(async (key: string) => ({ value: store.get(key) ?? null })),
+	get: vi.fn(async (key: string) => store.get(key) ?? null),
 	set: vi.fn(async (key: string, value: string) => {
 		store.set(key, value);
 	}),
 	remove: vi.fn(async (key: string) => {
+		const existed = store.has(key);
 		store.delete(key);
+		return existed;
 	}),
 };
 
@@ -143,11 +145,12 @@ describe("https enforcement (review fix)", () => {
 });
 
 describe("plugin availability", () => {
-	it("throws a clear error when the SecureStorage plugin is unavailable", async () => {
+	it("uses the bundled SecureStorage plugin without an override (no throw)", async () => {
 		setSecureStorageProvider(null);
-		// No Capacitor global in this env
-		await expect(getServerUrl()).rejects.toThrow(
-			/SecureStorage plugin unavailable/,
-		);
+		// The plugin is bundled into config.ts consumers (registerPlugin runs at
+		// module eval), so reads resolve instead of throwing. In this web
+		// platform, the plugin's web implementation reads prefixed localStorage
+		// — nothing stored → null.
+		await expect(getServerUrl()).resolves.toBeNull();
 	});
 });
