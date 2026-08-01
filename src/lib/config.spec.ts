@@ -1,0 +1,122 @@
+/**
+ * Unit tests for src/lib/config.ts — the SecureStorage adapter.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+	getServerUrl,
+	setServerUrl,
+	clearServerUrl,
+	getProxyUrl,
+	setProxyUrl,
+	clearProxyUrl,
+	getBearerToken,
+	setBearerToken,
+	clearBearerToken,
+	setSecureStorageProvider,
+	SERVER_URL_KEY,
+	PROXY_URL_KEY,
+	BEARER_TOKEN_KEY,
+} from "./config";
+
+const store = new Map<string, string>();
+
+const fakeProvider = {
+	get: vi.fn(async (key: string) => ({ value: store.get(key) ?? null })),
+	set: vi.fn(async (key: string, value: string) => {
+		store.set(key, value);
+	}),
+	remove: vi.fn(async (key: string) => {
+		store.delete(key);
+	}),
+};
+
+// Node 26 ships a built-in experimental localStorage; stub it so mirror
+// assertions target a deterministic mock instead of the real one.
+const lsStore = new Map<string, string>();
+const mockLocalStorage = {
+	getItem: vi.fn((key: string) => lsStore.get(key) ?? null),
+	setItem: vi.fn((key: string, value: string) => {
+		lsStore.set(key, value);
+	}),
+	removeItem: vi.fn((key: string) => {
+		lsStore.delete(key);
+	}),
+};
+
+beforeEach(() => {
+	store.clear();
+	lsStore.clear();
+	vi.clearAllMocks();
+	vi.stubGlobal("localStorage", mockLocalStorage);
+	setSecureStorageProvider(fakeProvider);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe("server URL", () => {
+	it("persists to SecureStorage and mirrors to localStorage", async () => {
+		await setServerUrl("https://chat.example.com/");
+		expect(store.get(SERVER_URL_KEY)).toBe("https://chat.example.com");
+		expect(mockLocalStorage.setItem).toHaveBeenCalledWith(
+			SERVER_URL_KEY,
+			"https://chat.example.com",
+		);
+	});
+
+	it("returns null when nothing is set", async () => {
+		expect(await getServerUrl()).toBeNull();
+	});
+
+	it("reads a stored URL and re-mirrors it", async () => {
+		store.set(SERVER_URL_KEY, "https://chat.example.com");
+		expect(await getServerUrl()).toBe("https://chat.example.com");
+	});
+
+	it("clears the URL and removes the localStorage mirror", async () => {
+		store.set(SERVER_URL_KEY, "https://chat.example.com");
+		localStorage.setItem(SERVER_URL_KEY, "https://chat.example.com");
+		await clearServerUrl();
+		expect(store.has(SERVER_URL_KEY)).toBe(false);
+		expect(mockLocalStorage.removeItem).toHaveBeenCalledWith(SERVER_URL_KEY);
+	});
+});
+
+describe("proxy URL", () => {
+	it("persists without a localStorage mirror (runtime does not read it)", async () => {
+		await setProxyUrl("https://proxy.example.com");
+		expect(store.get(PROXY_URL_KEY)).toBe("https://proxy.example.com");
+		expect(localStorage.getItem(PROXY_URL_KEY)).toBeNull();
+	});
+
+	it("reads and clears", async () => {
+		store.set(PROXY_URL_KEY, "https://proxy.example.com");
+		expect(await getProxyUrl()).toBe("https://proxy.example.com");
+		await clearProxyUrl();
+		expect(store.has(PROXY_URL_KEY)).toBe(false);
+	});
+});
+
+describe("bearer token (SecureStorage only)", () => {
+	it("persists without ever mirroring to localStorage", async () => {
+		await setBearerToken("secret-token");
+		expect(store.get(BEARER_TOKEN_KEY)).toBe("secret-token");
+		expect(localStorage.getItem(BEARER_TOKEN_KEY)).toBeNull();
+	});
+
+	it("reads and clears", async () => {
+		store.set(BEARER_TOKEN_KEY, "secret-token");
+		expect(await getBearerToken()).toBe("secret-token");
+		await clearBearerToken();
+		expect(store.has(BEARER_TOKEN_KEY)).toBe(false);
+	});
+});
+
+describe("plugin availability", () => {
+	it("throws a clear error when the SecureStorage plugin is unavailable", async () => {
+		setSecureStorageProvider(null);
+		// No Capacitor global in this env
+		await expect(getServerUrl()).rejects.toThrow(/SecureStorage plugin unavailable/);
+	});
+});

@@ -16,19 +16,26 @@
  */
 
 import { build } from "esbuild";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
 const SHELL = resolve(ROOT, "src", "shell");
+// Bundles land in .build/shell/ — prepare-dist wipes dist/ during assembly,
+// so dist/ is not a safe output location for the injected artifacts.
+const STAGE = resolve(ROOT, ".build", "shell");
+mkdirSync(STAGE, { recursive: true });
 
 const RUNTIME_ENTRY = resolve(SHELL, "solander-mobile-runtime.ts");
 const RUNTIME_OUT = resolve(SHELL, "solander-mobile-runtime.js");
 
 const BOOT_GUARD_ENTRY = resolve(SHELL, "boot-guard.ts");
-const BOOT_GUARD_OUT = resolve(ROOT, "dist", "boot-guard.js");
+const BOOT_GUARD_OUT = resolve(STAGE, "boot-guard.js");
+
+const PICKER_ENTRY = resolve(SHELL, "server-picker.ts");
+const PICKER_OUT = resolve(STAGE, "server-picker.js");
 
 const shared = {
 	bundle: true,
@@ -65,9 +72,23 @@ if (existsSync(BOOT_GUARD_ENTRY)) {
 		entryPoints: [BOOT_GUARD_ENTRY],
 		outfile: BOOT_GUARD_OUT,
 	});
-	console.log("[build-runtime] Built dist/boot-guard.js (IIFE) from TypeScript");
+	console.log("[build-runtime] Built .build/shell/boot-guard.js (IIFE) from TypeScript");
 } else {
 	console.warn(
 		"[build-runtime] boot-guard.ts not found — skipping boot-guard build.",
+	);
+}
+
+if (existsSync(PICKER_ENTRY)) {
+	await build({
+		...shared,
+		entryPoints: [PICKER_ENTRY],
+		format: "esm",
+		outfile: PICKER_OUT,
+	});
+	console.log("[build-runtime] Built .build/shell/server-picker.js (ESM) from TypeScript");
+} else {
+	console.warn(
+		"[build-runtime] server-picker.ts not found — skipping picker build.",
 	);
 }

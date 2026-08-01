@@ -37,6 +37,7 @@ const ROOT = resolve(__dirname, "..");
 const VENDOR = resolve(ROOT, "vendor", "frontend");
 const DIST = resolve(ROOT, "dist");
 const SHELL = resolve(ROOT, "src", "shell");
+const STAGE = resolve(ROOT, ".build", "shell");
 
 // --- Step 1: Check if vendor build exists ---
 const hasVendor = existsSync(VENDOR);
@@ -75,7 +76,7 @@ if (hasVendor) {
 	// --- Step 5: Inject boot guard + runtime into index.html ---
 	let spaHtml = readFileSync(distIndex, "utf-8");
 
-	const bootGuardPath = resolve(DIST, "boot-guard.js");
+	const bootGuardPath = resolve(STAGE, "boot-guard.js");
 	const bootGuardJs = existsSync(bootGuardPath)
 		? readFileSync(bootGuardPath, "utf-8")
 		: null;
@@ -121,6 +122,18 @@ for (const file of shellFiles) {
 		console.log(`[prepare-dist] Copied ${file} to dist/.`);
 	} else {
 		console.warn(`[prepare-dist] Shell file not found: ${file}`);
+	}
+}
+
+// Copy the bundled shell page scripts (built by build-runtime.mjs).
+const bundleFiles = ["server-picker.js"];
+for (const file of bundleFiles) {
+	const src = resolve(STAGE, file);
+	if (existsSync(src)) {
+		copyFileSync(src, resolve(DIST, file));
+		console.log(`[prepare-dist] Copied ${file} to dist/.`);
+	} else {
+		console.warn(`[prepare-dist] Shell bundle not found: ${file}`);
 	}
 }
 
