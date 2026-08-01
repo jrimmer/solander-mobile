@@ -133,16 +133,35 @@ declare global {
 	// (Android); the browser throws on register(). Replace register() so the
 	// SPA's PWA bootstrap fails silently. Ensure navigator.serviceWorker
 	// exists even in minimal webviews so the SPA's isSupported() checks pass.
+	// SvelteKit's client also calls addEventListener/removeEventListener and
+	// getRegistration on navigator.serviceWorker — without those no-ops the
+	// SPA boot throws "addEventListener is not a function" (black screen).
 	try {
 		if (!navigator.serviceWorker) {
 			(navigator as unknown as Record<string, unknown>).serviceWorker = {};
 		}
-		navigator.serviceWorker.register = (() =>
+		const swStub = navigator.serviceWorker as unknown as Record<
+			string,
+			unknown
+		>;
+		swStub.register = (() =>
 			Promise.resolve({
 				scope: "/",
 				update: () => Promise.resolve(),
 				unregister: () => Promise.resolve(true),
 			})) as unknown as typeof navigator.serviceWorker.register;
+		swStub.addEventListener =
+			(() => {}) as unknown as typeof EventTarget.prototype.addEventListener;
+		swStub.removeEventListener =
+			(() => {}) as unknown as typeof EventTarget.prototype.removeEventListener;
+		swStub.getRegistration = (() =>
+			Promise.resolve(
+				undefined,
+			)) as unknown as typeof navigator.serviceWorker.getRegistration;
+		swStub.getRegistrations = (() =>
+			Promise.resolve(
+				[],
+			)) as unknown as typeof navigator.serviceWorker.getRegistrations;
 	} catch (e) {
 		console.warn(TAG, "failed to stub service worker:", e);
 	}
@@ -507,8 +526,57 @@ declare global {
 		}
 	}
 
+	// --- 5b. Keyboard input normalization ---
+	// The Chatto SPA's login/register fields (type="email", type="text") set no
+	// autocapitalize attribute, so iOS applies its default sentence
+	// capitalization — the first character of an email address gets uppercased
+	// ("John@…"), which breaks logins on servers that compare identifiers
+	// case-sensitively. We don't own the SPA, so normalize at the DOM layer:
+	// force autocapitalize=off (plus autocorrect/spellcheck off) on text-like
+	// inputs, both for ones already in the DOM and any rendered later by
+	// SvelteKit (focusin delegation covers dynamically created inputs).
+	function normalizeInputCase() {
+		try {
+			const doc = (globalThis as Record<string, unknown>)
+				.document as Document | undefined;
+			if (!doc) return;
+			const TEXT_LIKE = new Set([
+				"text",
+				"email",
+				"tel",
+				"url",
+				"search",
+				"" /* untyped inputs default to text */,
+			]);
+			const normalize = (input: HTMLInputElement) => {
+				const type = (input.getAttribute("type") ?? "text").toLowerCase();
+				if (TEXT_LIKE.has(type)) {
+					input.setAttribute("autocapitalize", "none");
+					input.setAttribute("autocorrect", "off");
+					input.setAttribute("spellcheck", "false");
+				}
+			};
+			doc.querySelectorAll("input").forEach((input) =>
+				normalize(input as HTMLInputElement),
+			);
+			doc.addEventListener(
+				"focusin",
+				(e) => {
+					const target = (e as FocusEvent).target;
+					if (target instanceof HTMLInputElement) {
+						normalize(target);
+					}
+				},
+				true,
+			);
+		} catch (e) {
+			console.warn(TAG, "failed to install input normalization:", e);
+		}
+	}
+
 	// --- 5. Mark runtime ready ---
 	setupBadgeBridge();
+	normalizeInputCase();
 	globalThis.__SOLANDER_MOBILE__.runtimeReady = true;
 })();
 

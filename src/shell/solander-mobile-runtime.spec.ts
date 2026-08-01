@@ -48,7 +48,9 @@ type WsCtor = (new (
 /**
  * Build a fresh mock webview environment and evaluate the runtime in it.
  */
-function createRuntimeEnv(): RuntimeEnv {
+function createRuntimeEnv(opts?: {
+	document?: unknown;
+}): RuntimeEnv {
 	const localStorage = new Map<string, string>();
 	const origFetch = vi
 		.fn()
@@ -94,6 +96,7 @@ function createRuntimeEnv(): RuntimeEnv {
 			removeItem: (key: string) => localStorage.delete(key),
 			clear: () => localStorage.clear(),
 		},
+		...(opts?.document ? { document: opts.document } : {}),
 		fetch: origFetch,
 		WebSocket: origWebSocket,
 		Notification: vi.fn(),
@@ -174,6 +177,31 @@ function createRuntimeEnvWithOAuth() {
 	const startOAuthFlow = vi.fn().mockResolvedValue({ started: true });
 	(ctx.env as any).__SOLANDER_OAUTH_BRIDGE__ = { startOAuthFlow };
 	return { ...ctx, startOAuthFlow };
+}
+
+/** Re-run the runtime in a fresh env that has a DOM (document + inputs). */
+function createRuntimeEnvWithDocument(
+	inputs: Array<{
+		getAttribute: (name: string) => string | null;
+		setAttribute: (name: string, value: string) => void;
+	}>,
+) {
+	const listeners = new Map<string, Array<(e: unknown) => void>>();
+	const doc = {
+		querySelectorAll: vi.fn(() => inputs),
+		addEventListener: vi.fn((event: string, cb: (e: unknown) => void) => {
+			const list = listeners.get(event) ?? [];
+			list.push(cb);
+			listeners.set(event, list);
+		}),
+	};
+	// document must exist BEFORE the runtime evaluates (normalizeInputCase
+	// runs at init time over already-rendered inputs).
+	const ctx = createRuntimeEnv({ document: doc });
+	return {
+		...ctx,
+		document: doc as unknown as Document,
+	};
 }
 
 describe("solander-mobile-runtime", () => {
@@ -392,6 +420,48 @@ describe("solander-mobile-runtime", () => {
 			const g = (env as any).__SOLANDER_MOBILE__;
 			expect(g.runtimeReady).toBe(true);
 			expect(g.runtimeError).toBe(null);
+		});
+	});
+
+describe("keyboard input normalization", () => {
+		it("forces autocapitalize=none on text-like inputs already in the DOM", () => {
+			const email = {
+				getAttribute: vi.fn((name: string) =>
+					name === "type" ? "email" : null,
+				) as (name: string) => string | null,
+				setAttribute: vi.fn() as (
+					name: string,
+					value: string,
+			) => void,
+			};
+			const password = {
+				getAttribute: vi.fn((name: string) =>
+					name === "type" ? "password" : null,
+				) as (name: string) => string | null,
+				setAttribute: vi.fn() as (
+					name: string,
+					value: string,
+			) => void,
+			};
+const { env } = createRuntimeEnvWithDocument([
+				email,
+				password,
+			]);
+			expect((env as any).__SOLANDER_MOBILE__.runtimeReady).toBe(true);
+			expect(email.setAttribute).toHaveBeenCalledWith(
+				"autocapitalize",
+				"none",
+			);
+			expect(email.setAttribute).toHaveBeenCalledWith(
+				"autocorrect",
+				"off",
+			);
+			expect(email.setAttribute).toHaveBeenCalledWith(
+				"spellcheck",
+				"false",
+			);
+			// Password fields are NOT text-like — leave them untouched.
+			expect(password.setAttribute).not.toHaveBeenCalled();
 		});
 	});
 
