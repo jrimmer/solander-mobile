@@ -17,6 +17,7 @@ GoogleService-Info.plist
 *.p8
 *.p12
 *.mobileprovision
+proxy/creds/
 
 # Local environment
 .env
