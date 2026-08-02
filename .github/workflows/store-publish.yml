@@ -44,22 +44,23 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ISSUER_ID }}
       IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_BASE64 }}
       IOS_DIST_P12_PASS: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+      GSI_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
     steps:
-      - name: Guard — ASC key + dist p12 configured?
-        if: env.ASC_API_KEY == '' || env.IOS_DIST_P12_B64 == ''
+      - name: Guard — ASC key + dist p12 + Firebase plist configured?
+        if: env.ASC_API_KEY == '' || env.IOS_DIST_P12_B64 == '' || env.GSI_PLIST_B64 == ''
         run: |
-          echo "::notice::App Store Connect API key or distribution p12 secrets missing — skipping TestFlight publish"
+          echo "::notice::App Store Connect API key, distribution p12, or GoogleService-Info.plist secrets missing — skipping TestFlight publish"
           exit 0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         with:
           persist-credentials: false
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         with:
           node-version: 22
           # Hermetic publish builds: no pnpm cache (zizmor cache-poisoning).
@@ -70,7 +71,7 @@ jobs:
       # "Unsupported SDK or Xcode version". macos-latest pre-installs a
       # stable Xcode 26; pick the newest stable one explicitly.
       - name: Select stable Xcode 26 (not beta)
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           ls -d /Applications/Xcode_26*.app 2>/dev/null || true
           XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -82,15 +83,15 @@ jobs:
           echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
 
       - run: pnpm install --frozen-lockfile
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
       - run: pnpm fetch-frontend
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
       - run: pnpm prepare-dist
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
 
       # Materialize the .p8 from the secret (never echo its contents).
       - name: Write App Store Connect API key
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$ASC_API_KEY" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
@@ -101,7 +102,7 @@ jobs:
       # in the runner keychain. Import the exported identity p12 (contains
       # the Apple Distribution cert + its private key).
       - name: Import distribution identity into keychain
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           printf '%s' "$IOS_DIST_P12_B64" | base64 -d > "$RUNNER_TEMP/dist.p12"
           chmod 600 "$RUNNER_TEMP/dist.p12"
@@ -109,8 +110,17 @@ jobs:
             -k ~/Library/Keychains/login.keychain-db \
             -P "$IOS_DIST_P12_PASS"
 
+      # GoogleService-Info.plist (Firebase config) is gitignored (contains
+      # API keys) so it isn't in the checkout; materialize it from the
+      # secret into the path referenced by the pbxproj Resources phase.
+      - name: Write GoogleService-Info.plist
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
+        run: |
+          printf '%s' "$GSI_PLIST_B64" | base64 -d > ios/App/App/GoogleService-Info.plist
+          ls -la ios/App/App/GoogleService-Info.plist
+
       - name: Sync iOS + pods
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           npx cap sync ios
           cd ios/App && pod install --repo-update
@@ -119,7 +129,7 @@ jobs:
       # key lets xcodebuild download/refresh the App Store profile.
       # APS_ENVIRONMENT=production comes from the Release configuration.
       - name: Archive for App Store
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           xcodebuild -workspace ios/App/App.xcworkspace \
             -scheme App \
@@ -133,7 +143,7 @@ jobs:
             archive
 
       - name: Export .ipa
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Solander.xcarchive" \
@@ -141,7 +151,7 @@ jobs:
             -exportPath "$RUNNER_TEMP/ipa"
 
       - name: Upload to TestFlight
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != ''
+        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           xcrun altool --upload-app \
             -f "$RUNNER_TEMP/ipa/App.ipa" \

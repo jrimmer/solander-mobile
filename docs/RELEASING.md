@@ -182,6 +182,7 @@ secret** for each of:
 | `APP_STORE_CONNECT_API_KEY_ISSUER_ID` | Issuer ID (UUID) from step 1b |
 | `IOS_DIST_P12_BASE64` | Base64 of the exported **distribution identity** p12 (Apple Distribution cert + private key). Export from Keychain Access: select the identity, File → Export Items → .p12; then `base64 < dist.p12`. Keep the password below safe. |
 | `IOS_DIST_P12_PASSWORD` | The password set when exporting the p12 above. |
+| `GOOGLE_SERVICE_INFO_PLIST_B64` | Base64 of `ios/App/App/GoogleService-Info.plist` (Firebase config, gitignored). CI materializes it before the archive: `base64 < ios/App/App/GoogleService-Info.plist` and paste. |
 | `ANDROID_KEYSTORE_BASE64` | `base64 < android/upload-keystore.jks` output |
 | `ANDROID_KEYSTORE_PASSWORD` | `STORE_PASS` from `android/keystore.properties` |
 | `ANDROID_KEY_ALIAS` | `solander` |
