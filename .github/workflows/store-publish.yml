@@ -1,0 +1,189 @@
+name: Store Publish
+
+# Tag-triggered store publishing (long-lived path for TestFlight + Play).
+# Push a version tag (e.g. v0.1.0-testflight) and this workflow builds a
+# SIGNED iOS archive + signed Android AAB, uploads the iOS build to
+# TestFlight (App Store Connect API key) and the AAB to the Play Console
+# internal-testing track (service account).
+#
+# Secrets required (repo Settings → Secrets and variables → Actions):
+#   iOS:
+#     APP_STORE_CONNECT_API_KEY           # .p8 content (private key, PEM)
+#     APP_STORE_CONNECT_API_KEY_ID        # e.g. AB12CD3EF4
+#     APP_STORE_CONNECT_API_KEY_ISSUER_ID # e.g. 69a6de90-1234-5678-9abc-def012345678
+#   Android:
+#     ANDROID_KEYSTORE_BASE64   # base64 of android/upload-keystore.jks
+#     ANDROID_KEYSTORE_PASSWORD # keystore store pass
+#     ANDROID_KEY_ALIAS         # "solander"
+#     ANDROID_KEY_PASSWORD      # key pass (same as store pass here)
+#     PLAY_SERVICE_ACCOUNT_JSON # Play Console service-account JSON with
+#                               # "Release to production, testing tracks" permission
+#
+# If a platform's secrets are missing, that job is skipped with a notice
+# (the dev release.yml still drafts a GitHub release with unsigned
+# artifacts). Secrets cannot be referenced in job-level `if:`, so the
+# guard is a first step using a job-level env (which can read secrets).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    env:
+      ASC_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ISSUER_ID }}
+    steps:
+      - name: Guard — ASC key configured?
+        if: env.ASC_API_KEY == ''
+        run: |
+          echo "::notice::App Store Connect API key secrets missing — skipping TestFlight publish"
+          exit 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.ASC_API_KEY != ''
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: env.ASC_API_KEY != ''
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.ASC_API_KEY != ''
+        with:
+          node-version: 20
+          # Hermetic publish builds: no pnpm cache (zizmor cache-poisoning).
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+        if: env.ASC_API_KEY != ''
+      - run: pnpm fetch-frontend
+        if: env.ASC_API_KEY != ''
+      - run: pnpm prepare-dist
+        if: env.ASC_API_KEY != ''
+
+      # Materialize the .p8 from the secret (never echo its contents).
+      - name: Write App Store Connect API key
+        if: env.ASC_API_KEY != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_API_KEY" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+
+      - name: Sync iOS + pods
+        if: env.ASC_API_KEY != ''
+        run: |
+          npx cap sync ios
+          cd ios/App && pod install --repo-update
+
+      # Archive with automatic signing driven by the ASC API key
+      # (-allowProvisioningUpdates + auth keys): Xcode fetches the
+      # distribution cert + App Store profile from the portal at build time.
+      # APS_ENVIRONMENT=production comes from the Release configuration.
+      - name: Archive for App Store
+        if: env.ASC_API_KEY != ''
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Solander.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            archive
+
+      - name: Export .ipa
+        if: env.ASC_API_KEY != ''
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Solander.xcarchive" \
+            -exportOptionsPlist ios/App/exportOptions.plist \
+            -exportPath "$RUNNER_TEMP/ipa"
+
+      - name: Upload to TestFlight
+        if: env.ASC_API_KEY != ''
+        run: |
+          xcrun altool --upload-app \
+            -f "$RUNNER_TEMP/ipa/App.ipa" \
+            -t ios \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID" \
+            --verbose
+
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - name: Guard — Android secrets configured?
+        if: env.ANDROID_KS_B64 == '' || env.PLAY_SERVICE_ACCOUNT == ''
+        run: |
+          echo "::notice::Android keystore or Play service-account secrets missing — skipping Play publish"
+          exit 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+        with:
+          node-version: 20
+          package-manager-cache: false
+
+      - uses: actions/setup-java@d7793b545071e98d581d3bf084a51c3213318a07 # v4
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: ""
+
+      - run: pnpm install --frozen-lockfile
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+      - run: pnpm fetch-frontend
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+      - run: pnpm prepare-dist
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+      - run: npx cap sync android
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+
+      - name: Materialize upload keystore
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+        run: |
+          printf '%s' "$ANDROID_KS_B64" | base64 -d > android/upload-keystore.jks
+          chmod 600 android/upload-keystore.jks
+
+      - name: Build signed AAB
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew -p android bundleRelease
+
+      - name: Upload AAB to Play internal testing
+        if: env.ANDROID_KS_B64 != '' && env.PLAY_SERVICE_ACCOUNT != ''
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.solander.mobile
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: internal
+          status: completed

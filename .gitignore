@@ -17,6 +17,9 @@ GoogleService-Info.plist
 *.p8
 *.p12
 *.mobileprovision
+*.jks
+*.keystore
+keystore.properties
 proxy/creds/
 
 # Local environment
