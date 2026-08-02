@@ -296,6 +296,22 @@ env vars from the `.env` file (see `docker-compose.yml`). Add
 `PROXY_DB_KEY` and a persistent volume for the DB file to the compose file
 for production.
 
+### Published image (GHCR)
+
+CI publishes the image automatically on every `proxy/**` change on `main`
+and on `proxy-*` tags (`.github/workflows/proxy.yml`):
+
+```bash
+docker pull ghcr.io/jrimmer/solander-mobile/solander-proxy:main
+# or a pinned tag, e.g. ghcr.io/jrimmer/solander-mobile/solander-proxy:proxy-0.1.0
+```
+
+The image name follows the repo, so the pull path is
+`ghcr.io/<owner>/<repo>/solander-proxy:<tag>`. Tags: `main` (latest main),
+`sha-<short>` (each build), `proxy-*` (tag releases). To pin a deploy to a
+specific commit use the `sha-` tag; to cut a release build tag
+`proxy-<version>` on the commit.
+
 ## Verifying FCM credentials
 
 ```bash
