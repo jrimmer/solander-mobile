@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Solander Mobile — Capacitor wrapper for the Chatto web frontend + WS-Gateway push proxy",
+  "description": "Solander Mobile \u2014 Capacitor wrapper for the Chatto web frontend + WS-Gateway push proxy",
   "scripts": {
     "fetch-frontend": "node scripts/fetch-frontend.mjs",
     "build-runtime": "node scripts/build-runtime.mjs",
@@ -31,5 +31,6 @@
     "esbuild": "^0.21.5",
     "typescript": "^5.9.3",
     "vitest": "^1.6.1"
-  }
+  },
+  "packageManager": "pnpm@11.18.0"
 }
