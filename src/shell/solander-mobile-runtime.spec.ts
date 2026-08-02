@@ -48,9 +48,7 @@ type WsCtor = (new (
 /**
  * Build a fresh mock webview environment and evaluate the runtime in it.
  */
-function createRuntimeEnv(opts?: {
-	document?: unknown;
-}): RuntimeEnv {
+function createRuntimeEnv(opts?: { document?: unknown }): RuntimeEnv {
 	const localStorage = new Map<string, string>();
 	const origFetch = vi
 		.fn()
@@ -423,43 +421,25 @@ describe("solander-mobile-runtime", () => {
 		});
 	});
 
-describe("keyboard input normalization", () => {
+	describe("keyboard input normalization", () => {
 		it("forces autocapitalize=none on text-like inputs already in the DOM", () => {
 			const email = {
 				getAttribute: vi.fn((name: string) =>
 					name === "type" ? "email" : null,
 				) as (name: string) => string | null,
-				setAttribute: vi.fn() as (
-					name: string,
-					value: string,
-			) => void,
+				setAttribute: vi.fn() as (name: string, value: string) => void,
 			};
 			const password = {
 				getAttribute: vi.fn((name: string) =>
 					name === "type" ? "password" : null,
 				) as (name: string) => string | null,
-				setAttribute: vi.fn() as (
-					name: string,
-					value: string,
-			) => void,
+				setAttribute: vi.fn() as (name: string, value: string) => void,
 			};
-const { env } = createRuntimeEnvWithDocument([
-				email,
-				password,
-			]);
+			const { env } = createRuntimeEnvWithDocument([email, password]);
 			expect((env as any).__SOLANDER_MOBILE__.runtimeReady).toBe(true);
-			expect(email.setAttribute).toHaveBeenCalledWith(
-				"autocapitalize",
-				"none",
-			);
-			expect(email.setAttribute).toHaveBeenCalledWith(
-				"autocorrect",
-				"off",
-			);
-			expect(email.setAttribute).toHaveBeenCalledWith(
-				"spellcheck",
-				"false",
-			);
+			expect(email.setAttribute).toHaveBeenCalledWith("autocapitalize", "none");
+			expect(email.setAttribute).toHaveBeenCalledWith("autocorrect", "off");
+			expect(email.setAttribute).toHaveBeenCalledWith("spellcheck", "false");
 			// Password fields are NOT text-like — leave them untouched.
 			expect(password.setAttribute).not.toHaveBeenCalled();
 		});

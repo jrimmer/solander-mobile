@@ -537,8 +537,9 @@ declare global {
 	// SvelteKit (focusin delegation covers dynamically created inputs).
 	function normalizeInputCase() {
 		try {
-			const doc = (globalThis as Record<string, unknown>)
-				.document as Document | undefined;
+			const doc = (globalThis as Record<string, unknown>).document as
+				| Document
+				| undefined;
 			if (!doc) return;
 			const TEXT_LIKE = new Set([
 				"text",
@@ -556,9 +557,9 @@ declare global {
 					input.setAttribute("spellcheck", "false");
 				}
 			};
-			doc.querySelectorAll("input").forEach((input) =>
-				normalize(input as HTMLInputElement),
-			);
+			doc
+				.querySelectorAll("input")
+				.forEach((input) => normalize(input as HTMLInputElement));
 			doc.addEventListener(
 				"focusin",
 				(e) => {
