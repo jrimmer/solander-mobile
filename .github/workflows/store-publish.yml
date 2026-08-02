@@ -38,6 +38,7 @@ concurrency:
 jobs:
   build-ios:
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       ASC_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
       ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
@@ -99,16 +100,32 @@ jobs:
 
       # The app's pbxproj Release config uses Manual signing with the
       # "Solander App Store" profile; the distribution identity must exist
-      # in the runner keychain. Import the exported identity p12 (contains
-      # the Apple Distribution cert + its private key).
-      - name: Import distribution identity into keychain
+      # in a keychain codesign can access WITHOUT an interactive prompt.
+      # Import the exported identity p12 into a dedicated signing keychain,
+      # unlock it, and set-key-partition-list so codesign/Xcode can access
+      # the private key non-interactively (otherwise xcodebuild hangs on
+      # the runner waiting for key authorization).
+      - name: Import distribution identity into signing keychain
         if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
         run: |
           printf '%s' "$IOS_DIST_P12_B64" | base64 -d > "$RUNNER_TEMP/dist.p12"
           chmod 600 "$RUNNER_TEMP/dist.p12"
+          KEYCHAIN_PASS="$RUNNER_TEMP-keychain-pass"
+          printf '%s' "$KEYCHAIN_PASS" > /tmp/kc-pass.txt
+          security create-keychain -p "$KEYCHAIN_PASS" "$RUNNER_TEMP/app-signing.keychain-db"
+          security set-keychain-settings -lut 21600 "$RUNNER_TEMP/app-signing.keychain-db"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$RUNNER_TEMP/app-signing.keychain-db"
           security import "$RUNNER_TEMP/dist.p12" \
-            -k ~/Library/Keychains/login.keychain-db \
-            -P "$IOS_DIST_P12_PASS"
+            -P "$IOS_DIST_P12_PASS" \
+            -A -t cert -f pkcs12 \
+            -k "$RUNNER_TEMP/app-signing.keychain-db"
+          # Allow codesign/Xcode to use the private key without prompting.
+          security set-key-partition-list \
+            -S apple-tool:,apple: \
+            -k "$KEYCHAIN_PASS" \
+            "$RUNNER_TEMP/app-signing.keychain-db"
+          security list-keychain -d user -s "$RUNNER_TEMP/app-signing.keychain-db"
+          security find-identity -v -p codesigning "$RUNNER_TEMP/app-signing.keychain-db"
 
       # GoogleService-Info.plist (Firebase config) is gitignored (contains
       # API keys) so it isn't in the checkout; materialize it from the
@@ -162,6 +179,7 @@ jobs:
 
   build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ANDROID_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
