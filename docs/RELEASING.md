@@ -37,7 +37,17 @@ app's `DEVELOPMENT_TEAM` is already `SPKZTCVC54`.
 
 1. Go to <https://appstoreconnect.apple.com> → **Apps** → **+** → **New App**.
 2. Platform: **iOS**.
-3. Name: whatever you want testers to see (e.g. **Solander**).
+3. Name: **the store listing name — NOT the home-screen name.**
+
+   The home-screen icon keeps the short name **Solander** (set by
+   `CFBundleDisplayName` in `ios/App/App/Info.plist` — no code change
+   needed). But the listing name must differ from anything already in
+   the store: plain **"Solander"** was rejected as a naming conflict
+   (Apple's uniqueness check also considers similar names such as the
+   existing **Solendar** app). Use a qualified listing name instead,
+   e.g. **Solander Chat** or **Solander Mobile**. Testers will see this
+   name in App Store Connect, TestFlight, and the App Store listing,
+   while the icon on the home screen still reads "Solander".
 4. Primary language: your choice.
 5. Bundle ID: select **`app.solander.mobile`** from the dropdown.
    - If it's not listed, register it first in
@@ -47,6 +57,10 @@ app's `DEVELOPMENT_TEAM` is already `SPKZTCVC54`.
    save. Then come back and the dropdown will have it.
 6. SKU: anything unique, e.g. `solander-mobile-001`.
 7. Save.
+
+> The bundle ID `app.solander.mobile` is unaffected by the naming
+> conflict — bundle IDs are unique per account; only the display name
+> collides. Keep the bundle ID exactly as-is.
 
 ### 1b. Generate an App Store Connect API key (for CI upload)
 
@@ -81,7 +95,10 @@ You need a **Google Play Console** developer account (one-time $25).
 ### 2a. Create the app
 
 1. <https://play.google.com/console> → **All apps** → **Create app**.
-2. App name: e.g. **Solander**.
+2. App name: e.g. **Solander Chat** or **Solander Mobile** — use the
+   same qualified listing name as iOS. The launcher label under the
+   icon stays the short **Solander** (`@string/app_name` in
+   `android/app/src/main/res/values/strings.xml` — no code change).
 3. Default language: your choice.
 4. App or game: **App**.
 5. Free or paid: **Free** (or your choice).
