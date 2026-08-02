@@ -60,10 +60,30 @@ func New(store *store.Store, sessions SessionManager, apiKey string) *Handler {
 }
 
 func (h *Handler) Routes() http.Handler {
+	// healthz is intentionally OUTSIDE withAuth — liveness checks don't have
+	// the API key.
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /register", h.handleRegister)
-	mux.HandleFunc("POST /unregister", h.handleUnregister)
-	return h.withAuth(mux)
+	mux.HandleFunc("GET /healthz", h.handleHealthz)
+	authed := http.NewServeMux()
+	authed.HandleFunc("POST /register", h.handleRegister)
+	authed.HandleFunc("POST /unregister", h.handleUnregister)
+	mux.Handle("/", h.withAuth(authed))
+	return mux
+}
+
+// handleHealthz is unauthenticated liveness: 200 OK + basic store stats.
+// Registered on the mux BEFORE withAuth wraps it, so health checks don't need
+// the API key.
+func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	n, err := h.store.Len()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "store unavailable: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":        "ok",
+		"registrations": n,
+	})
 }
 
 // withAuth enforces the shared API key. NOTE (plan review): a shared key
@@ -125,7 +145,10 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		DeviceToken:       req.DeviceToken,
 		Platform:          req.Platform,
 	}
-	h.store.Upsert(reg)
+	if err := h.store.Upsert(reg); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to store registration: "+err.Error())
+		return
+	}
 
 	// Open (or reuse) the Chatto WS for this registration. Session errors are
 	// non-fatal for the registration itself — U10 retries with backoff.
@@ -151,13 +174,20 @@ func (h *Handler) handleUnregister(w http.ResponseWriter, r *http.Request) {
 	// own device token. v1 identifies the caller by the device token present
 	// in the store's session key; without per-user credentials the API key is
 	// the shared gate — documented limitation.
-	reg := h.store.GetByDeviceToken(req.DeviceToken)
+	reg, err := h.store.GetByDeviceToken(req.DeviceToken)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "store lookup failed")
+		return
+	}
 	if reg == nil {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
 
-	h.store.RemoveByDeviceToken(req.DeviceToken)
+	if _, err := h.store.RemoveByDeviceToken(req.DeviceToken); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to remove registration")
+		return
+	}
 	if err := h.sessions.CloseSession(req.DeviceToken); err != nil {
 		log.Printf("unregister: close session failed for %s: %v", req.DeviceToken, err)
 	}

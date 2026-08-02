@@ -51,12 +51,26 @@ func (e *AuthFailureError) Error() string {
 	return fmt.Sprintf("chatto realtime auth failure: %s (%s)", e.Code, e.Message)
 }
 
-// Manager owns the per-registration WS sessions.
+// session is one Chatto WS shared by every device of a (user, server).
+// Deduplication: ONE WS per (user, server) instead of one per device — a user
+// with N devices opens N sockets to Chatto today; with session dedup they
+// open one and the Dispatcher fans each event out to all N device tokens.
+type session struct {
+	cli     *Client
+	devices map[string]struct{} // device tokens sharing this WS
+}
+
+// Manager owns the per-(user, server) WS sessions.
 type Manager struct {
 	mu       sync.Mutex
-	sessions map[string]*Client // key: registration.Key()
+	sessions map[string]*session // key: userID \x00 serverURL
 	dispatch *Dispatcher
 	logger   *log.Logger
+}
+
+// SessionKey is the dedup key: one session per (user, server).
+func SessionKey(userID, serverURL string) string {
+	return userID + "\x00" + serverURL
 }
 
 func NewManager(dispatch *Dispatcher, logger *log.Logger) *Manager {
@@ -64,41 +78,45 @@ func NewManager(dispatch *Dispatcher, logger *log.Logger) *Manager {
 		logger = log.Default()
 	}
 	return &Manager{
-		sessions: make(map[string]*Client),
+		sessions: make(map[string]*session),
 		dispatch: dispatch,
 		logger:   logger,
 	}
 }
 
-// EnsureSession opens (or reuses) the WS for a registration.
-//
-// The map check+insert happens under the manager lock BEFORE dialing so two
-// concurrent calls for the same key cannot both dial and race (review fix).
-// The dial itself is outside the lock; a failed dial removes the inserted
-// entry again.
+// EnsureSession opens (or reuses) the WS for a registration. A device whose
+// (user, server) session already exists is attached to the shared session —
+// no second socket is dialed. The map check+insert happens under the manager
+// lock BEFORE dialing so two concurrent calls for the same key cannot both
+// dial and race (review fix). The dial itself is outside the lock; a failed
+// dial removes the inserted entry again.
 func (m *Manager) EnsureSession(reg *store.Registration) error {
-	key := reg.Key()
+	key := SessionKey(reg.UserID, reg.ServerURL)
 	m.mu.Lock()
 	existing := m.sessions[key]
-	if existing != nil && existing.alive() {
+	if existing != nil && existing.cli.alive() {
+		// Token refresh: a re-registration may carry a rotated bearer token —
+		// update the shared client so the next dial uses it.
+		existing.cli.setBearerToken(reg.ChattoBearerToken)
+		existing.devices[reg.DeviceToken] = struct{}{}
 		m.mu.Unlock()
 		return nil
 	}
 	cli := NewClient(reg, m.dispatch, m.logger)
-	m.sessions[key] = cli
+	m.sessions[key] = &session{cli: cli, devices: map[string]struct{}{reg.DeviceToken: {}}}
 	m.mu.Unlock()
 
 	if err := cli.Start(context.Background()); err != nil {
 		// Remove our own entry on failure; terminal auth failures are routed
 		// to OnAuthFailure so the store drops the dead-token registration.
 		m.mu.Lock()
-		if m.sessions[key] == cli {
+		if m.sessions[key] != nil && m.sessions[key].cli == cli {
 			delete(m.sessions, key)
 		}
 		m.mu.Unlock()
 		var authErr *AuthFailureError
 		if errors.As(err, &authErr) && OnAuthFailure != nil {
-			OnAuthFailure(key, authErr)
+			OnAuthFailure(reg.UserID, reg.ServerURL, authErr)
 		}
 		return err
 	}
@@ -106,17 +124,43 @@ func (m *Manager) EnsureSession(reg *store.Registration) error {
 	return nil
 }
 
-// CloseSession tears down the WS for a device token.
+// CloseSession detaches one device from its shared session. The WS is torn
+// down only when the LAST device of the session leaves — the socket stays for
+// the other devices that still hold registrations.
 func (m *Manager) CloseSession(deviceToken string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for key, cli := range m.sessions {
-		if cli.reg.DeviceToken == deviceToken {
-			cli.stop()
+	for key, sess := range m.sessions {
+		if _, ok := sess.devices[deviceToken]; !ok {
+			continue
+		}
+		delete(sess.devices, deviceToken)
+		if len(sess.devices) == 0 {
+			sess.cli.stop()
 			delete(m.sessions, key)
 		}
+		return nil
 	}
 	return nil
+}
+
+// CloseUserServer tears down the whole session for a (user, server) — used on
+// terminal WS auth failure, where every device of that pair is dead.
+func (m *Manager) CloseUserServer(userID, serverURL string) {
+	key := SessionKey(userID, serverURL)
+	m.mu.Lock()
+	if sess := m.sessions[key]; sess != nil {
+		sess.cli.stop()
+		delete(m.sessions, key)
+	}
+	m.mu.Unlock()
+}
+
+// SessionCount reports the number of live sessions (healthz metric).
+func (m *Manager) SessionCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
 }
 
 // watch runs the client's run loop and handles reconnects / auth failures.
@@ -125,26 +169,26 @@ func (m *Manager) watch(cli *Client, key string) {
 		err := cli.run()
 		m.mu.Lock()
 		current := m.sessions[key]
-		if current != cli {
+		if current == nil || current.cli != cli {
 			// A newer client replaced us (re-register raced our exit) — leave
 			// the current session alone.
 			m.mu.Unlock()
 			return
 		}
-		delete(m.sessions, key)
 		m.mu.Unlock()
 
 		var authErr *AuthFailureError
 		switch {
 		case err == nil || cli.stopped():
-			// Clean stop (unregister) — no reconnect.
+			// Clean stop (unregister / last device left) — no reconnect.
 			return
 		case errors.As(err, &authErr):
-			// Terminal: drop the registration — retrying a dead bearer token
-			// silently kills push (review fix).
-			m.logger.Printf("chatto: dropping registration %s: %v", key, authErr)
+			// Terminal: drop the whole (user, server) session — retrying a
+			// dead bearer token silently kills push (review fix).
+			m.logger.Printf("chatto: dropping session %s: %v", key, authErr)
+			m.CloseUserServer(cli.reg.UserID, cli.reg.ServerURL)
 			if OnAuthFailure != nil {
-				OnAuthFailure(key, authErr)
+				OnAuthFailure(cli.reg.UserID, cli.reg.ServerURL, authErr)
 			}
 			return
 		default:
@@ -177,9 +221,10 @@ func (m *Manager) watch(cli *Client, key string) {
 	}
 }
 
-// OnAuthFailure is set by the proxy to remove the registration from the store
-// when a WS auth failure is terminal.
-var OnAuthFailure func(key string, err error)
+// OnAuthFailure is set by the proxy to remove the store registrations when a
+// WS auth failure is terminal. Receives the (user, server) pair so the store
+// can drop every device of the dead session.
+var OnAuthFailure func(userID, serverURL string, err error)
 
 // --- client ---
 
@@ -216,6 +261,15 @@ func NewClient(reg *store.Registration, dispatch *Dispatcher, logger *log.Logger
 		logger:   logger,
 		stopCh:   make(chan struct{}),
 	}
+}
+
+// setBearerToken refreshes the bearer token used for (re)dials — a device
+// re-registration after token rotation updates the shared session client so
+// reconnects authenticate with the fresh token.
+func (c *Client) setBearerToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reg.ChattoBearerToken = token
 }
 
 func (c *Client) alive() bool {

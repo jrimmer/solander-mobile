@@ -1,5 +1,7 @@
 package chatto
 
+import "sync"
+
 // Events and dispatch targets for the Chatto realtime WS client.
 
 // Action is the notification transition kind.
@@ -53,20 +55,38 @@ type Device struct {
 	DeviceToken string
 }
 
-// Dispatch sends the event to every registered device of the user.
+// maxConcurrentSends bounds the FCM fan-out worker pool. FCM v1 has no
+// multicast endpoint, so a room-wide notification to a user with many devices
+// (or many users at once) fans out as parallel messages:send POSTs. The
+// semaphore caps concurrent in-flight requests so a burst doesn't exhaust
+// connections or trip FCM's quota in a thundering herd.
+const maxConcurrentSends = 16
+
+// Dispatch sends the event to every registered device of the user with
+// bounded concurrency. FCM invalid-token feedback removes the registration
+// (handled by the proxy's error hook — see Store).
 func (d *Dispatcher) Dispatch(userID string, ev *NotificationEvent) {
-	if d.Registry == nil {
+	if d.Registry == nil || d.FCM == nil {
 		return
 	}
-	for _, dev := range d.Registry(userID) {
-		if d.FCM != nil {
+	devices := d.Registry(userID)
+	if len(devices) == 0 {
+		return
+	}
+	sem := make(chan struct{}, maxConcurrentSends)
+	var wg sync.WaitGroup
+	for _, dev := range devices {
+		wg.Add(1)
+		go func(dev Device) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			if err := d.FCM.Send(dev.DeviceToken, ev); err != nil {
-				// FCM invalid-token feedback removes the registration
-				// (handled by the proxy's error hook — see Store).
 				d.onSendError(dev, err)
 			}
-		}
+		}(dev)
 	}
+	wg.Wait()
 }
 
 // onSendError is a hook the proxy sets to drop registrations whose device

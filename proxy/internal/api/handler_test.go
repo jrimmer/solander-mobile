@@ -12,7 +12,11 @@ import (
 
 func newTestHandler(t *testing.T) (*Handler, *store.Store, *mockSessions) {
 	t.Helper()
-	st := store.New()
+	st, err := store.Open(":memory:", nil)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
 	mock := &mockSessions{ensure: make(map[string]int)}
 	h := New(st, mock, "test-key")
 	return h, st, mock
@@ -65,7 +69,10 @@ func TestRegisterHappyPath(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	reg := st.GetByDeviceToken("dev-1")
+	reg, err := st.GetByDeviceToken("dev-1")
+	if err != nil {
+		t.Fatalf("get registration: %v", err)
+	}
 	if reg == nil {
 		t.Fatal("registration not stored")
 	}
@@ -85,10 +92,17 @@ func TestRegisterDuplicateUpdates(t *testing.T) {
 	second.ChattoBearerToken = "tok-2"
 	doJSON(t, h.Routes(), "POST", "/register", first, "test-key")
 	doJSON(t, h.Routes(), "POST", "/register", second, "test-key")
-	if st.Len() != 1 {
-		t.Fatalf("duplicate registration should update, not duplicate; got %d entries", st.Len())
+	n, err := st.Len()
+	if err != nil {
+		t.Fatalf("store len: %v", err)
 	}
-	reg := st.GetByDeviceToken("dev-1")
+	if n != 1 {
+		t.Fatalf("duplicate registration should update, not duplicate; got %d entries", n)
+	}
+	reg, err := st.GetByDeviceToken("dev-1")
+	if err != nil {
+		t.Fatalf("get registration: %v", err)
+	}
 	if reg.ServerURL != "https://other.example.com" || reg.ChattoBearerToken != "tok-2" {
 		t.Errorf("duplicate did not update: %+v", reg)
 	}
@@ -153,11 +167,19 @@ func TestUnregisterRemovesAndCloses(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
-	if st.GetByDeviceToken("dev-1") != nil {
+	reg, err := st.GetByDeviceToken("dev-1")
+	if err != nil {
+		t.Fatalf("get registration: %v", err)
+	}
+	if reg != nil {
 		t.Fatal("registration not removed")
 	}
-	if st.Len() != 0 {
-		t.Fatalf("store should be empty, got %d", st.Len())
+	n, err := st.Len()
+	if err != nil {
+		t.Fatalf("store len: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("store should be empty, got %d", n)
 	}
 	_ = mock
 }
@@ -180,5 +202,32 @@ func TestRateLimit(t *testing.T) {
 	}
 	if h.limiter.allow(key) {
 		t.Fatal("third request should be limited")
+	}
+}
+
+func TestHealthzUnauthenticated(t *testing.T) {
+	h, _, _ := newTestHandler(t)
+	// No API key — healthz must still respond 200 (registered outside
+	// withAuth).
+	rec := doJSON(t, h.Routes(), "GET", "/healthz", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 without api key, got %d", rec.Code)
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte(`"status":"ok"`)) {
+		t.Fatalf("unexpected body: %s", rec.Body.String())
+	}
+	// Register one device, then healthz reports the count.
+	doJSON(t, h.Routes(), "POST", "/register", validRegister(), "test-key")
+	rec = doJSON(t, h.Routes(), "GET", "/healthz", nil, "")
+	if !bytes.Contains(rec.Body.Bytes(), []byte(`"registrations":1`)) {
+		t.Fatalf("expected registrations:1, got %s", rec.Body.String())
+	}
+}
+
+func TestRegisterRouteStillRequiresKey(t *testing.T) {
+	h, _, _ := newTestHandler(t)
+	rec := doJSON(t, h.Routes(), "POST", "/register", validRegister(), "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for /register without key, got %d", rec.Code)
 	}
 }

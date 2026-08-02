@@ -312,3 +312,107 @@ func TestIdentityBinding(t *testing.T) {
 		t.Fatalf("unexpected dispatch without notification event")
 	}
 }
+
+// TestManagerDedupOneSessionPerUserServer proves the session-dedup
+// optimization: two devices of the same (user, server) share ONE Chatto WS
+// (the second EnsureSession attaches to the existing session and must not
+// dial a second socket); closing one device keeps the WS, closing the last
+// device tears it down.
+func TestManagerDedupOneSessionPerUserServer(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		dials    int
+		accepted = make(chan struct{}, 8)
+	)
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		dials++
+		mu.Unlock()
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+			return
+		}
+		accepted <- struct{}{}
+		// Keep the connection open until the test closes it; drain reads so
+		// the client's ping frames don't wedge the write buffer.
+		go func() {
+			defer conn.Close()
+			for {
+				if _, _, err := conn.ReadMessage(); err != nil {
+					return
+				}
+			}
+		}()
+	}))
+	defer srv.Close()
+
+	dispatch := &Dispatcher{}
+	dispatch.Registry = func(userID string) []Device {
+		return []Device{{Platform: "fcm", DeviceToken: "dev-1"}, {Platform: "fcm", DeviceToken: "dev-2"}}
+	}
+	// The Manager dials via the real SSRF-guarded path; the httptest server
+	// is loopback, so enable the dev-only private-server bypass for the test
+	// (the guard itself is exercised by TestVerifyPublicHost + handler tests).
+	t.Setenv("ALLOW_PRIVATE_SERVERS", "1")
+	mgr := NewManager(dispatch, nil)
+
+	mkReg := func(userID, device string) *store.Registration {
+		return &store.Registration{
+			UserID:            userID,
+			ServerURL:         "http://" + srv.Listener.Addr().String(),
+			ChattoBearerToken: "tok",
+			DeviceToken:       device,
+			Platform:          "fcm",
+		}
+	}
+
+	// First device opens the (user, server) session -> 1 dial.
+	if err := mgr.EnsureSession(mkReg("user-1", "dev-1")); err != nil {
+		t.Fatalf("ensure dev-1: %v", err)
+	}
+	<-accepted
+	mu.Lock()
+	if dials != 1 {
+		t.Fatalf("first device should dial once, got %d", dials)
+	}
+	mu.Unlock()
+
+	// Second device of the SAME (user, server) attaches — no new dial.
+	if err := mgr.EnsureSession(mkReg("user-1", "dev-2")); err != nil {
+		t.Fatalf("ensure dev-2: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	mu.Lock()
+	if dials != 1 {
+		t.Fatalf("second device must reuse the session (dedup), dials=%d", dials)
+	}
+	mu.Unlock()
+	if got := mgr.SessionCount(); got != 1 {
+		t.Fatalf("SessionCount = %d, want 1", got)
+	}
+
+	// Closing one device keeps the shared session.
+	if err := mgr.CloseSession("dev-1"); err != nil {
+		t.Fatalf("close dev-1: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	mu.Lock()
+	if dials != 1 {
+		t.Fatalf("closing one device must not redial, dials=%d", dials)
+	}
+	mu.Unlock()
+	if got := mgr.SessionCount(); got != 1 {
+		t.Fatalf("SessionCount after partial close = %d, want 1", got)
+	}
+
+	// Closing the last device tears the WS down.
+	if err := mgr.CloseSession("dev-2"); err != nil {
+		t.Fatalf("close dev-2: %v", err)
+	}
+	if got := mgr.SessionCount(); got != 0 {
+		t.Fatalf("SessionCount after last close = %d, want 0", got)
+	}
+}

@@ -39,8 +39,8 @@ func main() {
 	}
 
 	authFailures := make(chan error, 4)
-	chatto.OnAuthFailure = func(key string, err error) {
-		log.Printf("!!! AUTH FAILURE: %s: %v", key, err)
+	chatto.OnAuthFailure = func(userID, serverURL string, err error) {
+		log.Printf("!!! AUTH FAILURE: %s @ %s: %v", userID, serverURL, err)
 		select {
 		case authFailures <- err:
 		default:

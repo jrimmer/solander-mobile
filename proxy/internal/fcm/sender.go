@@ -36,11 +36,23 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jrimmer/solander-mobile/proxy/internal/chatto"
+)
+
+// Retry posture: FCM v1 has no multicast endpoint (the 500/multicast ceiling
+// was legacy /send; v1 messages:send is one token per POST). Batching here =
+// the Dispatcher's bounded-concurrency fan-out plus per-message retry below.
+const (
+	// maxSendAttempts is the number of attempts per message on retryable
+	// failures (429 quota, 5xx server errors).
+	maxSendAttempts = 3
+	// baseRetryDelay is the initial backoff; each retry doubles it.
+	baseRetryDelay = 500 * time.Millisecond
 )
 
 // ServiceAccount is the subset of the Firebase service-account JSON used to
@@ -59,6 +71,9 @@ type Sender struct {
 	http      *http.Client
 	projectID string
 	sa        *ServiceAccount
+	// tokenURI overrides the OAuth2 token endpoint (tests / self-hosted
+	// token proxies). Empty uses defaultTokenURI.
+	tokenURI  string
 	mu        sync.Mutex
 	accessTok string
 	accessExp time.Time
@@ -123,19 +138,73 @@ func (s *Sender) Send(token string, ev *chatto.NotificationEvent) error {
 	req.Header.Set("Authorization", "Bearer "+accessTok)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != http.StatusOK {
+	var retryAfter time.Duration
+	for attempt := 1; attempt <= maxSendAttempts; attempt++ {
+		resp, err := s.http.Do(req)
+		if err != nil {
+			return err
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		code := resp.StatusCode
+		_ = resp.Body.Close()
+		if code == http.StatusOK {
+			return nil
+		}
 		// FCM v1 error codes: UNREGISTERED / INVALID_ARGUMENT etc.
 		var apiErr fcmError
 		_ = json.Unmarshal(respBody, &apiErr)
-		return fmt.Errorf("fcm: send failed (%d): %s", resp.StatusCode, apiErr.ErrorStatus())
+		err = fmt.Errorf("fcm: send failed (%d): %s", code, apiErr.ErrorStatus())
+		if !retryable(code) {
+			return err
+		}
+		if attempt == maxSendAttempts {
+			return err
+		}
+		// Honor Retry-After (seconds) when FCM sends it, else exponential
+		// backoff. A fresh request body is required per attempt.
+		retryAfter = retryDelay(resp.Header.Get("Retry-After"), retryAfter)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryAfter):
+		}
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+accessTok)
+		req.Header.Set("Content-Type", "application/json")
 	}
 	return nil
+}
+
+// retryable reports whether an FCM response code deserves a retry: 429 (rate
+// limit / quota) and 5xx (server errors). 4xx client errors (including 400
+// with UNREGISTERED) are terminal.
+func retryable(code int) bool {
+	return code == http.StatusTooManyRequests || code >= 500
+}
+
+// retryDelay resolves the wait before the next attempt: Retry-After seconds
+// when present (capped), else double the previous delay (first retry uses
+// baseRetryDelay).
+func retryDelay(retryAfterHeader string, prev time.Duration) time.Duration {
+	if retryAfterHeader != "" {
+		if secs, err := strconv.Atoi(retryAfterHeader); err == nil && secs >= 0 {
+			d := time.Duration(secs) * time.Second
+			if d > 30*time.Second {
+				return 30 * time.Second
+			}
+			return d
+		}
+	}
+	if prev <= 0 {
+		return baseRetryDelay
+	}
+	if prev*2 > 30*time.Second {
+		return 30 * time.Second
+	}
+	return prev * 2
 }
 
 // accessToken mints (and caches for ~55min) an OAuth2 access token from the
@@ -148,10 +217,14 @@ func (s *Sender) accessToken(ctx context.Context) (string, error) {
 	}
 	now := time.Now()
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	uri := s.tokenURI
+	if uri == "" {
+		uri = defaultTokenURI
+	}
 	claims, err := json.Marshal(map[string]any{
 		"iss":   s.sa.ClientEmail,
 		"scope": "https://www.googleapis.com/auth/firebase.messaging",
-		"aud":   defaultTokenURI,
+		"aud":   uri,
 		"iat":   now.Unix(),
 		"exp":   now.Add(time.Hour).Unix(),
 	})
@@ -170,7 +243,7 @@ func (s *Sender) accessToken(ctx context.Context) (string, error) {
 	// invalid_grant — review fix.)
 	form := "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" +
 		url.QueryEscape(assertion)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, defaultTokenURI, strings.NewReader(form))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, strings.NewReader(form))
 	if err != nil {
 		return "", err
 	}
