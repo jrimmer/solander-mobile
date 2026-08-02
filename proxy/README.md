@@ -321,3 +321,18 @@ cd proxy && go run ./cmd/fcmcheck
 Loads the service-account JSON, mints an OAuth2 token, and POSTs one message
 with a deliberately-invalid device token. "credential OK" = FCM returned the
 expected INVALID_ARGUMENT (proves the JWT + token + auth chain works).
+
+### End-to-end device delivery (fcmsend)
+
+```bash
+cd proxy && FCM_CREDENTIALS_PATH=creds/firebase-service-account.json \
+  go run ./cmd/fcmsend <real-device-token>
+```
+
+Sends a **real** push through the proxy's own `fcm.Sender` code path to a real
+FCM device token (extract one from the app: Android keeps it in the app's
+`shared_prefs/com.google.android.gms.appid.xml`). "fcmsend OK" = FCM accepted
+HTTP 200; the device's `logcat` should show
+`FirebaseMessagingPlugin: Notifying listeners for event notificationReceived`
+when the app is in the foreground. This is the delivery-chain verification:
+proxy sender → FCM → device.
