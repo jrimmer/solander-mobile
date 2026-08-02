@@ -726,18 +726,18 @@ declare global {
 			// and any non-edge usage by requiring the edge pin classes.
 			style.textContent =
 				".pointer-events-none.absolute.inset-x-0[" +
-					"class*='bg-gradient-to-b']" +
-					"[class*='to-transparent']," +
+				"class*='bg-gradient-to-b']" +
+				"[class*='to-transparent']," +
 				".pointer-events-none.absolute.inset-x-0[" +
-					"class*='bg-gradient-to-t']" +
-					"[class*='to-transparent']," +
+				"class*='bg-gradient-to-t']" +
+				"[class*='to-transparent']," +
 				".pointer-events-none.absolute.inset-y-0[" +
-					"class*='bg-gradient-to-r']" +
-					"[class*='to-transparent']," +
+				"class*='bg-gradient-to-r']" +
+				"[class*='to-transparent']," +
 				".pointer-events-none.absolute.inset-y-0[" +
-					"class*='bg-gradient-to-l']" +
-					"[class*='to-transparent']" +
-					"{display:none !important}";
+				"class*='bg-gradient-to-l']" +
+				"[class*='to-transparent']" +
+				"{display:none !important}";
 			(doc.head || doc.documentElement).appendChild(style);
 		} catch (e) {
 			console.warn(TAG, "failed to install scroll-fade suppression:", e);
