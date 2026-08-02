@@ -165,7 +165,11 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Solander.xcarchive" \
             -exportOptionsPlist ios/App/exportOptions.plist \
-            -exportPath "$RUNNER_TEMP/ipa"
+            -exportPath "$RUNNER_TEMP/ipa" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
       - name: Upload to TestFlight
         if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
