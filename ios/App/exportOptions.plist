@@ -10,5 +10,10 @@
 	<true/>
 	<key>manageAppVersionAndBuildNumber</key>
 	<false/>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>app.solander.mobile</key>
+		<string>6bab52d8-f84f-49e8-a246-01c57785c5f8</string>
+	</dict>
 </dict>
 </plist>

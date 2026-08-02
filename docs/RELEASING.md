@@ -76,6 +76,11 @@ app's `DEVELOPMENT_TEAM` is already `SPKZTCVC54`.
 > The `.p8` is a private key. Never commit it, never paste it in a
 > public place. The repo `.gitignore` already blocks `*.p8`.
 
+> **Xcode version requirement:** Apple only accepts uploads built with the
+> latest **stable** Xcode (26.x). Beta Xcode (27) builds are rejected with
+> "Unsupported SDK or Xcode version". The CI workflow pins a stable Xcode 26
+> on its runner; if you build locally, use stable Xcode 26 for the archive.
+
 ### 1c. (Optional but recommended) TestFlight first-run notes
 
 - The first build you upload becomes available after Apple processes it
@@ -175,6 +180,8 @@ secret** for each of:
 | `APP_STORE_CONNECT_API_KEY` | The `.p8` file **contents** (the whole PEM text) |
 | `APP_STORE_CONNECT_API_KEY_ID` | Key ID from step 1b (e.g. `AB12CD3EF4`) |
 | `APP_STORE_CONNECT_API_KEY_ISSUER_ID` | Issuer ID (UUID) from step 1b |
+| `IOS_DIST_P12_BASE64` | Base64 of the exported **distribution identity** p12 (Apple Distribution cert + private key). Export from Keychain Access: select the identity, File → Export Items → .p12; then `base64 < dist.p12`. Keep the password below safe. |
+| `IOS_DIST_P12_PASSWORD` | The password set when exporting the p12 above. |
 | `ANDROID_KEYSTORE_BASE64` | `base64 < android/upload-keystore.jks` output |
 | `ANDROID_KEYSTORE_PASSWORD` | `STORE_PASS` from `android/keystore.properties` |
 | `ANDROID_KEY_ALIAS` | `solander` |
