@@ -283,8 +283,8 @@ declare global {
 		} catch {
 			/* ignore */
 		}
-const contentType =
-				headersObj["content-type"] ?? headersObj["Content-Type"] ?? "";
+		const contentType =
+			headersObj["content-type"] ?? headersObj["Content-Type"] ?? "";
 
 		let data: unknown;
 		let dataType = "text";
