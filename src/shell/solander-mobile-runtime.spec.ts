@@ -372,6 +372,60 @@ describe("solander-mobile-runtime", () => {
 			expect(call.dataType).toBe("file");
 		});
 
+		it("sends JSON-encoded request bodies as a raw JSON string (Android content-type-first bug)", async () => {
+			const nativePromise = vi.fn().mockResolvedValue({
+				status: 200,
+				headers: { "content-type": "application/json" },
+				url: "https://chat.example.com/api/connect/v1/GetServer",
+				data: "e30=",
+			});
+			const { env, setServerUrl } = createRuntimeEnv({ nativePromise });
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as Fetcher;
+			// GetServer sends an empty JSON-encoded request {} as Uint8Array
+			// bytes. On Android, setRequestBody writes application/json
+			// bodies verbatim (base64 string would be rejected), so we must
+			// send the raw JSON text with dataType json.
+			const bodyBytes = new TextEncoder().encode("{}");
+			await fetcher("https://chat.example.com/api/connect/v1/GetServer", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: bodyBytes as unknown as BodyInit,
+			});
+
+			const call = nativePromise.mock.calls[0]![2] as Record<string, unknown>;
+			expect(call.data).toBe("{}");
+			expect(call.dataType).toBe("json");
+		});
+
+		it("passes through Android's JSON-parsed response objects as the JSON text (Android responseType-order bug)", async () => {
+			// Android's readData parses application/json responses into a JS
+			// object BEFORE the responseType switch, so native.data is an
+			// object, not a base64 string. The runtime must re-serialize so
+			// the JSON-encoded Connect client can parse the body.
+			const nativePromise = vi.fn().mockResolvedValue({
+				status: 200,
+				headers: { "content-type": "application/json" },
+				url: "https://chat.example.com/api/connect/v1/GetServer",
+				data: { profile: { name: "Chatto HQ" } },
+			});
+			const { env, setServerUrl } = createRuntimeEnv({ nativePromise });
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as Fetcher;
+			const res = (await fetcher(
+				"https://chat.example.com/api/connect/v1/GetServer",
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: new TextEncoder().encode("{}") as unknown as BodyInit,
+				},
+			)) as Response;
+
+			expect(res.status).toBe(200);
+			const parsed = JSON.parse(await res.text());
+			expect(parsed).toEqual({ profile: { name: "Chatto HQ" } });
+		});
+
 		it("falls back to the patched fetch when no native bridge exists (web)", async () => {
 			const { env, origFetch, setServerUrl } = createRuntimeEnv();
 			setServerUrl("https://chat.example.com");

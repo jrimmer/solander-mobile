@@ -283,8 +283,8 @@ declare global {
 		} catch {
 			/* ignore */
 		}
-		const contentType =
-			headersObj["content-type"] ?? headersObj["Content-Type"] ?? "";
+const contentType =
+				headersObj["content-type"] ?? headersObj["Content-Type"] ?? "";
 
 		let data: unknown;
 		let dataType = "text";
@@ -294,8 +294,20 @@ declare global {
 			dataType = contentType.includes("application/json") ? "json" : "text";
 		} else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
 			const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
-			data = bytesToBase64(bytes);
-			dataType = "file";
+			if (contentType.includes("application/json")) {
+				// JSON-encoded Connect bodies are UTF-8 text. On Android,
+				// CapacitorHttp.setRequestBody checks the Content-Type BEFORE
+				// the dataType and writes the body verbatim for
+				// application/json (its 'file' branch only runs for non-JSON
+				// content types), so a base64 payload would be sent literally
+				// and rejected ("invalid value e30="). Decode to a plain
+				// string and let the native layer write the raw JSON.
+				data = new TextDecoder().decode(bytes);
+				dataType = "json";
+			} else {
+				data = bytesToBase64(bytes);
+				dataType = "file";
+			}
 		} else if (body != null && typeof body === "object") {
 			data = JSON.stringify(body);
 			dataType = contentType.includes("application/json") ? "json" : "text";
@@ -320,13 +332,19 @@ declare global {
 			const status = native?.status ?? 0;
 			const headers = native?.headers ?? {};
 			let bodyBytes: BodyInit | null = null;
-			if (
-				status !== 204 &&
-				native?.data != null &&
-				typeof native.data === "string" &&
-				native.data.length > 0
-			) {
-				bodyBytes = base64ToBytes(native.data) as unknown as BodyInit;
+			if (status !== 204 && native?.data != null) {
+				if (typeof native.data === "string" && native.data.length > 0) {
+					// arraybuffer responses: native side base64-encodes the body
+					bodyBytes = base64ToBytes(native.data) as unknown as BodyInit;
+				} else if (typeof native.data === "object") {
+					// Android's HttpRequestHandler.readData parses
+					// application/json responses into a JS object BEFORE the
+					// responseType switch (backward-compat branch), so the
+					// bytes arrive as parsed JSON rather than base64. The
+					// JSON-encoded Connect client expects the JSON text back,
+					// so re-serialize.
+					bodyBytes = JSON.stringify(native.data) as unknown as BodyInit;
+				}
 			}
 			const response = new Response(bodyBytes, {
 				status: status || 200,
