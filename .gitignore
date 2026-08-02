@@ -28,5 +28,10 @@ proxy/creds/
 *.log
 .idea/
 .vscode/
+
+# Python tooling (icon generation scripts)
+__pycache__/
+*.pyc
+
 # Harness artifacts
 .pi-subagents/
