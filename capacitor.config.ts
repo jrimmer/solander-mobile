@@ -14,6 +14,11 @@ const config: CapacitorConfig = {
 		CapacitorHttp: {
 			enabled: true,
 		},
+		// Resize the WebView when the keyboard shows so inputs (login,
+		// server URL, settings) stay visible instead of being covered.
+		Keyboard: {
+			resize: "native",
+		},
 		// Future WebRTC: CSP `media-src 'self' blob: mediastream:` allowance is
 		// intentionally NOT injected into the SPA's index.html in v1 — merging
 		// into SvelteKit's existing CSP meta is deferred to the LiveKit follow-up

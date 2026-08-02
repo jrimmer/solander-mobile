@@ -15,6 +15,8 @@ PODS:
   - CapacitorFirebaseMessaging (7.5.0):
     - Capacitor
     - FirebaseMessaging (~> 11.7.0)
+  - CapacitorKeyboard (7.0.6):
+    - Capacitor
   - CapacitorLocalNotifications (7.0.7):
     - Capacitor
   - CapawesomeCapacitorBadge (7.0.1):
@@ -83,6 +85,7 @@ DEPENDENCIES:
   - "CapacitorCommunityGenericOauth2 (from `../../node_modules/@capacitor-community/generic-oauth2`)"
   - "CapacitorCordova (from `../../node_modules/@capacitor/ios`)"
   - "CapacitorFirebaseMessaging (from `../../node_modules/@capacitor-firebase/messaging`)"
+  - "CapacitorKeyboard (from `../../node_modules/@capacitor/keyboard`)"
   - "CapacitorLocalNotifications (from `../../node_modules/@capacitor/local-notifications`)"
   - "CapawesomeCapacitorBadge (from `../../node_modules/@capawesome/capacitor-badge`)"
 
@@ -114,6 +117,8 @@ EXTERNAL SOURCES:
     :path: "../../node_modules/@capacitor/ios"
   CapacitorFirebaseMessaging:
     :path: "../../node_modules/@capacitor-firebase/messaging"
+  CapacitorKeyboard:
+    :path: "../../node_modules/@capacitor/keyboard"
   CapacitorLocalNotifications:
     :path: "../../node_modules/@capacitor/local-notifications"
   CapawesomeCapacitorBadge:
@@ -127,6 +132,7 @@ SPEC CHECKSUMS:
   CapacitorCommunityGenericOauth2: 34fbfb6fa4ce6fc81868f27cc27727d77512139a
   CapacitorCordova: e61ee8c40101b8cd011d0224261606a290c082cf
   CapacitorFirebaseMessaging: 1ac12c0dab16d1e4edcf9cb878620507ac868a4e
+  CapacitorKeyboard: a2e0869edd229490ce36aed2549c0d6b95e27ee8
   CapacitorLocalNotifications: 71124afe526ac00585314bff34651bd023f86e37
   CapawesomeCapacitorBadge: 7fc1fa00c920b88eabb8451ddc92bdc75da2cffa
   FirebaseCore: 3227e35f4197a924206fbcdc0349325baf4f5de4
@@ -140,6 +146,6 @@ SPEC CHECKSUMS:
   OAuthSwift: 75efbb5bd9a4b2b71a37bd7e986bf3f55ddd54c6
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
 
-PODFILE CHECKSUM: 25699c3087fb0b6df7645195f6eae4d2c3a8df3c
+PODFILE CHECKSUM: 537d659867f04d3965ed06892ef9193625e9e014
 
 COCOAPODS: 1.17.0
