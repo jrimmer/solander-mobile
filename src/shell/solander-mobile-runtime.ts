@@ -18,12 +18,14 @@
 //      https:// URLs pass through (CapacitorHttp bypasses CORS natively)
 //   4. Overrides WebSocket to rewrite realtime URLs to wss://server
 //   5. Bridges navigator.setAppBadge/clearAppBadge to the native badge plugin
-//   6. Marks the runtime ready
+//   6. Installs the U11 push bridge (registerForPush on sign-in / token refresh)
+//   7. Marks the runtime ready
 //
 // OAuth navigation interception is NOT here — it is added in U4 via
 // Location.prototype/assign/replace/window.open overrides (same pattern as
 // desktop), routing the SPA's external window.location.href redirect through
 // @capawesome/capacitor-oauth.
+import { registerPushBridge } from "../lib/push";
 
 interface SolanderMobileGlobal {
 	readonly mobile: boolean;
@@ -208,8 +210,14 @@ declare global {
 			: origFetch(target, init);
 
 		// Token-capture seam (U4): persist the bearer token from a successful
-		// /oauth/token exchange into SecureStorage for U11's push registration.
-		if (/\/oauth\/token/.test(String(target)) && method === "POST") {
+		// /oauth/token exchange OR a direct /auth/login (the working login
+		// path on chat.chatto.run — no OAuth redirect) into SecureStorage for
+		// U11's push registration.
+		if (
+			(/\/oauth\/token/.test(String(target)) ||
+				/\/auth\/login/.test(String(target))) &&
+			method === "POST"
+		) {
 			captureBearerToken(result);
 		}
 
@@ -427,8 +435,10 @@ declare global {
 		);
 	}
 
-	// Token-capture seam: persist the bearer token from a successful
-	// /oauth/token exchange into SecureStorage for U11's push registration.
+	// Token-capture seam (U4): persist the bearer token from a successful
+	// /oauth/token exchange OR a direct /auth/login POST (the working login
+	// path on chat.chatto.run — no OAuth redirect) into SecureStorage for
+	// U11's push registration.
 	// The SPA's callback route runs the token exchange unchanged; we observe
 	// the response and store the credential the SPA never exposes to us.
 	function captureBearerToken(result: Promise<Response>) {
@@ -437,35 +447,52 @@ declare global {
 				const clone = response.clone();
 				return clone
 					.json()
-					.then((json: { access_token?: unknown }) => {
-						if (json && typeof json.access_token === "string") {
-							const token = json.access_token;
-							const capacitor = (globalThis as Record<string, unknown>)
-								.Capacitor as { Plugins?: Record<string, unknown> } | undefined;
-							const storage = capacitor?.Plugins?.SecureStorage as
-								| { set: (k: string, v: string) => Promise<unknown> }
-								| undefined;
-							if (storage && typeof storage.set === "function") {
-								storage
-									.set("solander-bearer-token", token)
-									.then(() => {
-										// Sign-in signal / token-refresh signal (U11):
-										// re-register the proxy credential.
-										const bridge = (globalThis as Record<string, unknown>)
-											.__SOLANDER_PUSH_BRIDGE__ as
-											| { onBearerToken?: (t: string) => void }
-											| undefined;
-										bridge?.onBearerToken?.(token);
-									})
-									.catch((e) => console.warn(TAG, "token store failed:", e));
-							} else {
-								console.warn(
-									TAG,
-									"SecureStorage unavailable — bearer token not persisted",
-								);
+					.then(
+						(json: {
+							access_token?: unknown;
+							token?: unknown;
+						}) => {
+							// /oauth/token responses carry access_token; /auth/login
+							// responses carry token. Accept either.
+							const token =
+								(typeof json?.access_token === "string" &&
+									json.access_token) ||
+								(typeof json?.token === "string" && json.token);
+							if (typeof token === "string" && token) {
+								const capacitor = (globalThis as Record<string, unknown>)
+									.Capacitor as {
+									Plugins?: Record<string, unknown>;
+								} | undefined;
+								type StorageLike = {
+									set(key: string, value: string): Promise<unknown>;
+								};
+								const storage = capacitor?.Plugins?.SecureStorage as
+									| StorageLike
+									| undefined;
+								if (storage && typeof storage.set === "function") {
+									storage
+										.set("solander-bearer-token", token)
+										.then(() => {
+											// Sign-in signal / token-refresh signal (U11):
+											// re-register the proxy credential.
+											const bridge = (globalThis as Record<string, unknown>)
+												.__SOLANDER_PUSH_BRIDGE__ as
+												| { onBearerToken?: (t: string) => void }
+												| undefined;
+											bridge?.onBearerToken?.(token);
+										})
+										.catch((e) =>
+											console.warn(TAG, "token store failed:", e),
+										);
+								} else {
+									console.warn(
+										TAG,
+										"SecureStorage unavailable — bearer token not persisted",
+									);
+								}
 							}
-						}
-					})
+						},
+					)
 					.catch(() => {
 						// Non-JSON response — nothing to capture.
 					});
@@ -837,12 +864,53 @@ declare global {
 		}
 	}
 
+	// --- 5. Push bridge (U11) ---
+	// The SPA persists its server registry (token + userId) in localStorage
+	// under "chatto:instances" (origin-keyed). Resolve the signed-in user
+	// from it so registerForPush can POST { userID, serverURL,
+	// chattoBearerToken, deviceToken } to the proxy. Returns null when not
+	// signed in — registerForPush no-ops until onBearerToken fires.
+	function getPushUser(): Promise<{ userID: string; serverURL: string } | null> {
+		try {
+			// The Chatto server URL comes from the boot-guard's mirror (the
+			// real server, not the SPA origin). The user id comes from the
+			// SPA's own server registry.
+			const serverURL = getServerUrl();
+			if (!serverURL) return Promise.resolve(null);
+			const raw = localStorage.getItem("chatto:instances");
+			if (!raw) return Promise.resolve(null);
+			const instances: Array<{
+				url?: string;
+				token?: string | null;
+				userId?: string | number | null;
+			}> = JSON.parse(raw);
+			if (!Array.isArray(instances)) return Promise.resolve(null);
+			// The origin entry (capacitor://localhost / https://localhost)
+			// holds the current session; match it by URL first.
+			const origin =
+				(globalThis as Record<string, unknown>).location as
+					| { origin?: string }
+					| undefined;
+			const originUrl = origin?.origin;
+			const session =
+				instances.find((s) => s.url === originUrl && s.userId != null) ??
+				instances.find((s) => s.userId != null);
+			const userID = session?.userId;
+			if (userID == null) return Promise.resolve(null);
+			return Promise.resolve({ userID: String(userID), serverURL });
+		} catch {
+			return Promise.resolve(null);
+		}
+	}
+
 	// --- 5. Mark runtime ready ---
 	setupBadgeBridge();
 	normalizeInputCase();
 	suppressScrollFades();
 	setupKeyboardInset();
+	// Install the push bridge: registerForPush fires on sign-in / token
+	// refresh (the capture seam calls onBearerToken). getUser resolves the
+	// signed-in identity from the SPA's own registry.
+	registerPushBridge(getPushUser);
 	globalThis.__SOLANDER_MOBILE__.runtimeReady = true;
 })();
-
-export {};

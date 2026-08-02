@@ -76,7 +76,14 @@ function createRuntimeEnv(opts?: {
 
 	const badgeSetBadge = vi.fn().mockResolvedValue(undefined);
 	const badgeClearBadge = vi.fn().mockResolvedValue(undefined);
-	const secureStorageSet = vi.fn().mockResolvedValue(undefined);
+
+	// NOTE: no SecureStorage mock here. The runtime bundle imports push.ts →
+	// config.ts → @aparajita/capacitor-secure-storage, whose registerPlugin()
+	// assigns Capacitor.Plugins.SecureStorage at eval time (platform resolves
+	// to 'web' in this webview-less env, so the plugin's web implementation
+	// reads/writes localStorage under the 'capacitor-storage_' prefix with
+	// JSON-encoded values — seed/assert that instead of mocking the plugin
+	// object, same pattern as boot-guard.spec.ts).
 
 	// Location prototype for the OAuth navigation interception.
 	let hrefValue = "capacitor://localhost/";
@@ -118,9 +125,8 @@ function createRuntimeEnv(opts?: {
 					setBadge: badgeSetBadge,
 					clearBadge: badgeClearBadge,
 				},
-				SecureStorage: {
-					set: secureStorageSet,
-				},
+				// SecureStorage intentionally absent: the bundled plugin's
+				// registerPlugin() populates it with the web proxy at eval.
 				...(opts?.keyboardPlugin ? { Keyboard: opts.keyboardPlugin } : {}),
 			},
 		},
@@ -777,8 +783,14 @@ describe("solander-mobile-runtime", () => {
 	});
 
 	describe("bearer-token capture (U4)", () => {
+		// The bundled SecureStorage plugin's web impl writes to localStorage
+		// under the 'capacitor-storage_' prefix with JSON-encoded values.
+		const STORAGE_PREFIX = "capacitor-storage_";
+		const tokenKey = STORAGE_PREFIX + "solander-bearer-token";
+
 		it("persists access_token from a /oauth/token response to SecureStorage", async () => {
-			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			const { env, localStorage, origFetch, setServerUrl } =
+				createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
 			const tokenJson = JSON.stringify({
 				access_token: "tok-123",
@@ -796,15 +808,38 @@ describe("solander-mobile-runtime", () => {
 				body: "code=c1",
 			});
 			await new Promise((r) => setTimeout(r, 0));
-			const secureStorage = (env.Capacitor as any).Plugins.SecureStorage;
-			expect(secureStorage.set).toHaveBeenCalledWith(
-				"solander-bearer-token",
-				"tok-123",
+			expect(localStorage.get(tokenKey)).toBe(JSON.stringify("tok-123"));
+		});
+
+		it("persists token from a direct /auth/login response (password login)", async () => {
+			const { env, localStorage, origFetch, setServerUrl } =
+				createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			// chat.chatto.run login is a plain POST /auth/login returning
+			// { token, user } — no OAuth redirect. The capture seam must
+			// persist this too, or push registration never fires.
+			const loginJson = JSON.stringify({
+				token: "tok-login",
+				user: { id: "user-42", login: "kaihanga" },
+			});
+			origFetch.mockResolvedValueOnce(
+				new (globalThis.Response as any)(loginJson, {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
 			);
+			const fetcher = env.fetch as unknown as Fetcher;
+			await fetcher("https://chat.example.com/auth/login", {
+				method: "POST",
+				body: JSON.stringify({ identifier: "u", password: "p" }),
+			});
+			await new Promise((r) => setTimeout(r, 0));
+			expect(localStorage.get(tokenKey)).toBe(JSON.stringify("tok-login"));
 		});
 
 		it("does not persist a token when the response has none", async () => {
-			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			const { env, localStorage, origFetch, setServerUrl } =
+				createRuntimeEnv();
 			setServerUrl("https://chat.example.com");
 			origFetch.mockResolvedValueOnce(
 				new (globalThis.Response as any)(
@@ -821,8 +856,7 @@ describe("solander-mobile-runtime", () => {
 				body: "code=c1",
 			});
 			await new Promise((r) => setTimeout(r, 0));
-			const secureStorage = (env.Capacitor as any).Plugins.SecureStorage;
-			expect(secureStorage.set).not.toHaveBeenCalled();
+			expect(localStorage.get(tokenKey)).toBeUndefined();
 		});
 	});
 });
