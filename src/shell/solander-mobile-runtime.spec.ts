@@ -48,7 +48,10 @@ type WsCtor = (new (
 /**
  * Build a fresh mock webview environment and evaluate the runtime in it.
  */
-function createRuntimeEnv(opts?: { document?: unknown }): RuntimeEnv {
+function createRuntimeEnv(opts?: {
+	document?: unknown;
+	keyboardPlugin?: unknown;
+}): RuntimeEnv {
 	const localStorage = new Map<string, string>();
 	const origFetch = vi
 		.fn()
@@ -116,6 +119,7 @@ function createRuntimeEnv(opts?: { document?: unknown }): RuntimeEnv {
 				SecureStorage: {
 					set: secureStorageSet,
 				},
+				...(opts?.keyboardPlugin ? { Keyboard: opts.keyboardPlugin } : {}),
 			},
 		},
 		Location,
@@ -442,6 +446,64 @@ describe("solander-mobile-runtime", () => {
 			expect(email.setAttribute).toHaveBeenCalledWith("spellcheck", "false");
 			// Password fields are NOT text-like — leave them untouched.
 			expect(password.setAttribute).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("keyboard inset handling", () => {
+		function createKbEnv() {
+			const listeners = new Map<string, Array<(e: unknown) => void>>();
+			const body = {
+				style: {} as Record<string, string>,
+				paddingBottom: "",
+			};
+			const doc = {
+				documentElement: {
+					style: { setProperty: vi.fn() as (k: string, v: string) => void },
+				},
+				body,
+				activeElement: null as unknown,
+				querySelectorAll: vi.fn(() => []),
+				addEventListener: vi.fn(),
+			};
+			const kb = {
+				addListener: vi.fn((event: string, cb: (e: unknown) => void) => {
+					const list = listeners.get(event) ?? [];
+					list.push(cb);
+					listeners.set(event, list);
+					return Promise.resolve({ remove: vi.fn() });
+				}),
+			};
+			const env = createRuntimeEnv({
+				document: doc,
+				keyboardPlugin: kb,
+			});
+			return { env, doc, body, kb, listeners };
+		}
+
+		it("subscribes to keyboard show/hide and sets --keyboard-height + body padding on show", () => {
+			const { doc, body, kb, listeners } = createKbEnv();
+			expect(kb.addListener).toHaveBeenCalledWith(
+				"keyboardWillShow",
+				expect.any(Function),
+			);
+			expect(kb.addListener).toHaveBeenCalledWith(
+				"keyboardWillHide",
+				expect.any(Function),
+			);
+
+			const show = listeners.get("keyboardWillShow")![0]!;
+			show({ keyboardHeight: 335 });
+			expect(
+				(doc.documentElement.style.setProperty as any).mock.calls.at(-1),
+			).toEqual(["--keyboard-height", "335px"]);
+			expect(body.style.paddingBottom).toBe("335px");
+
+			const hide = listeners.get("keyboardWillHide")![0]!;
+			hide({});
+			expect(
+				(doc.documentElement.style.setProperty as any).mock.calls.at(-1),
+			).toEqual(["--keyboard-height", "0px"]);
+			expect(body.style.paddingBottom).toBe("");
 		});
 	});
 

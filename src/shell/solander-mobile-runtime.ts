@@ -575,9 +575,69 @@ declare global {
 		}
 	}
 
+	// --- 5b. Keyboard inset handling ---
+	// The SPA is a fixed-viewport app (position:fixed body, 100vh layouts),
+	// so native/body keyboard resizing both misbehave. Instead we listen for
+	// the Keyboard plugin's show/hide events (they fire once per keyboard
+	// session — NOT per keystroke, unlike the plugin's resize JS which
+	// causes flicker) and:
+	//   1. set --keyboard-height so any app CSS can react
+	//   2. pad the body so fixed-position content lifts above the keyboard
+	//   3. scroll the focused input into view
+	function setupKeyboardInset() {
+		try {
+			const capacitor = (globalThis as Record<string, unknown>).Capacitor as
+				| { Plugins?: Record<string, unknown> }
+				| undefined;
+			const kb = capacitor?.Plugins?.Keyboard as
+				| {
+						addListener?: (
+							event: string,
+							cb: (info: { keyboardHeight?: number }) => void,
+						) => Promise<unknown>;
+				  }
+				| undefined;
+			if (!kb || typeof kb.addListener !== "function") {
+				console.warn(TAG, "keyboard plugin unavailable — inset handling off");
+				return;
+			}
+			const doc = (globalThis as Record<string, unknown>).document as
+				| Document
+				| undefined;
+			if (!doc) return;
+			const apply = (height: number) => {
+				const root = doc.documentElement;
+				root.style.setProperty("--keyboard-height", `${height}px`);
+				doc.body.style.paddingBottom = height > 0 ? `${height}px` : "";
+				const active = doc.activeElement;
+				if (height > 0 && active && "scrollIntoView" in active) {
+					// Delay until the keyboard frame settles; center keeps the
+					// field clear of both the keyboard and the top chrome.
+					setTimeout(() => {
+						try {
+							(active as HTMLElement).scrollIntoView({
+								block: "center",
+								behavior: "auto",
+							});
+						} catch {
+							/* ignore scroll quirks */
+						}
+					}, 100);
+				}
+			};
+			kb.addListener("keyboardWillShow", (info) =>
+				apply(info?.keyboardHeight ?? 0),
+			);
+			kb.addListener("keyboardWillHide", () => apply(0));
+		} catch (e) {
+			console.warn(TAG, "failed to install keyboard inset handler:", e);
+		}
+	}
+
 	// --- 5. Mark runtime ready ---
 	setupBadgeBridge();
 	normalizeInputCase();
+	setupKeyboardInset();
 	globalThis.__SOLANDER_MOBILE__.runtimeReady = true;
 })();
 
