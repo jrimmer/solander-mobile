@@ -112,9 +112,7 @@ function createRuntimeEnv(opts?: {
 		Request: globalThis.Request,
 		Capacitor: {
 			getPlatform: vi.fn(() => "ios"),
-			...(opts?.nativePromise
-				? { nativePromise: opts.nativePromise }
-				: {}),
+			...(opts?.nativePromise ? { nativePromise: opts.nativePromise } : {}),
 			Plugins: {
 				Badge: {
 					setBadge: badgeSetBadge,
@@ -323,10 +321,16 @@ describe("solander-mobile-runtime", () => {
 			const { env, setServerUrl } = createRuntimeEnv({ nativePromise });
 			setServerUrl("https://chat.example.com");
 			const fetcher = env.fetch as unknown as Fetcher;
-			const res = await fetcher("capacitor://localhost/api/connect/v1/GetViewer", {
-				method: "POST",
-				headers: { Authorization: "Bearer tok", "content-type": "application/proto" },
-			});
+			const res = await fetcher(
+				"capacitor://localhost/api/connect/v1/GetViewer",
+				{
+					method: "POST",
+					headers: {
+						Authorization: "Bearer tok",
+						"content-type": "application/proto",
+					},
+				},
+			);
 
 			expect(nativePromise).toHaveBeenCalledWith(
 				"CapacitorHttp",
@@ -520,6 +524,49 @@ describe("solander-mobile-runtime", () => {
 			expect(email.setAttribute).toHaveBeenCalledWith("spellcheck", "false");
 			// Password fields are NOT text-like — leave them untouched.
 			expect(password.setAttribute).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("scroll-fade suppression", () => {
+		it("injects a style rule hiding the SPA's scroll-fade edge bars", () => {
+			const appended: Array<unknown> = [];
+			const styleEl = {
+				setAttribute: vi.fn() as (k: string, v: string) => void,
+				textContent: "",
+			};
+			const headEl = {
+				appendChild: vi.fn((el: unknown) => appended.push(el)),
+			};
+			const doc = {
+				documentElement: {
+					appendChild: vi.fn(),
+					style: { setProperty: vi.fn() },
+				},
+				head: headEl,
+				body: { style: {} },
+				activeElement: null as unknown,
+				createElement: vi.fn(() => styleEl),
+				querySelectorAll: vi.fn(() => []),
+				addEventListener: vi.fn(),
+			};
+			const ctx = createRuntimeEnv({ document: doc });
+			expect((ctx.env as any).__SOLANDER_MOBILE__).toBeDefined();
+			expect((ctx.env as any).__SOLANDER_MOBILE__.runtimeReady).toBe(true);
+			expect(doc.createElement).toHaveBeenCalledWith("style");
+			expect(styleEl.setAttribute).toHaveBeenCalledWith(
+				"data-solander",
+				"scroll-fade-suppression",
+			);
+			const css = styleEl.textContent as string;
+			// Must hide the message-list top/bottom bars…
+			expect(css).toContain("bg-gradient-to-b");
+			expect(css).toContain("bg-gradient-to-t");
+			// …and the sidebar left/right bars…
+			expect(css).toContain("bg-gradient-to-r");
+			expect(css).toContain("bg-gradient-to-l");
+			// …with display:none !important, appended to the document head.
+			expect(css).toContain("display:none !important");
+			expect(appended).toContain(styleEl);
 		});
 	});
 

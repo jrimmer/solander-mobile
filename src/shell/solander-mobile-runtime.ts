@@ -250,20 +250,22 @@ declare global {
 		target: string,
 		init: RequestInit | undefined,
 	): Promise<Response> {
-		const capacitor = (globalThis as Record<string, unknown>)
-			.Capacitor as
+		const capacitor = (globalThis as Record<string, unknown>).Capacitor as
 			| {
 					nativePromise?: (
 						plugin: string,
 						method: string,
 						opts: Record<string, unknown>,
-					) => Promise<{
-						status: number;
-						headers: Record<string, string>;
-						url?: string;
-						data?: unknown;
-					} | undefined>;
-				}
+					) => Promise<
+						| {
+								status: number;
+								headers: Record<string, string>;
+								url?: string;
+								data?: unknown;
+						  }
+						| undefined
+					>;
+			  }
 			| undefined;
 		if (!capacitor?.nativePromise) {
 			// Web/test fallback: the patched fetch is fine there.
@@ -291,8 +293,7 @@ declare global {
 			data = body;
 			dataType = contentType.includes("application/json") ? "json" : "text";
 		} else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
-			const bytes =
-				body instanceof Uint8Array ? body : new Uint8Array(body);
+			const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
 			data = bytesToBase64(bytes);
 			dataType = "file";
 		} else if (body != null && typeof body === "object") {
@@ -699,6 +700,50 @@ declare global {
 		}
 	}
 
+	// --- 5b. Scroll-fade suppression ---
+	// The Chatto SPA decorates scrollable message lists with "more content"
+	// fade bars (Tailwind bg-gradient-to-b/t … to-transparent h-5/w-8
+	// overlays pinned to the container edges). On desktop they render as a
+	// smooth fade; in WKWebView (iOS 26/27) Tailwind v4's oklab gradient
+	// interpolation renders them as solid translucent grey bars that hang at
+	// the top/bottom of the screen. We don't own the SPA, so hide them with
+	// a scoped CSS rule — they are pointer-events-none aria-hidden
+	// decorations, so hiding is purely cosmetic and cannot break interaction.
+	function suppressScrollFades() {
+		try {
+			const doc = (globalThis as Record<string, unknown>).document as
+				| Document
+				| undefined;
+			if (!doc) return;
+			const style = doc.createElement("style");
+			style.setAttribute("data-solander", "scroll-fade-suppression");
+			// Target only the SPA's scroll-fade hints: pointer-events-none,
+			// absolutely positioned, inset-x/inset-y edge pins with a
+			// to-transparent gradient. The message-list top/bottom bars are
+			// h-5 (20px) bg-gradient-to-b/t from-surface-100/from-background;
+			// the sidebar's left/right bars are w-8 bg-gradient-to-r/l. We
+			// deliberately exclude bg-gradient-to-br (avatar chips, buttons)
+			// and any non-edge usage by requiring the edge pin classes.
+			style.textContent =
+				".pointer-events-none.absolute.inset-x-0[" +
+					"class*='bg-gradient-to-b']" +
+					"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-x-0[" +
+					"class*='bg-gradient-to-t']" +
+					"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-y-0[" +
+					"class*='bg-gradient-to-r']" +
+					"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-y-0[" +
+					"class*='bg-gradient-to-l']" +
+					"[class*='to-transparent']" +
+					"{display:none !important}";
+			(doc.head || doc.documentElement).appendChild(style);
+		} catch (e) {
+			console.warn(TAG, "failed to install scroll-fade suppression:", e);
+		}
+	}
+
 	// --- 5b. Keyboard inset handling ---
 	// The SPA is a fixed-viewport app (position:fixed body, 100vh layouts),
 	// so native/body keyboard resizing both misbehave. Instead we listen for
@@ -761,6 +806,7 @@ declare global {
 	// --- 5. Mark runtime ready ---
 	setupBadgeBridge();
 	normalizeInputCase();
+	suppressScrollFades();
 	setupKeyboardInset();
 	globalThis.__SOLANDER_MOBILE__.runtimeReady = true;
 })();
