@@ -702,13 +702,16 @@ declare global {
 
 	// --- 5b. Scroll-fade suppression ---
 	// The Chatto SPA decorates scrollable message lists with "more content"
-	// fade bars (Tailwind bg-gradient-to-b/t … to-transparent h-5/w-8
-	// overlays pinned to the container edges). On desktop they render as a
-	// smooth fade; in WKWebView (iOS 26/27) Tailwind v4's oklab gradient
-	// interpolation renders them as solid translucent grey bars that hang at
-	// the top/bottom of the screen. We don't own the SPA, so hide them with
-	// a scoped CSS rule — they are pointer-events-none aria-hidden
-	// decorations, so hiding is purely cosmetic and cannot break interaction.
+	// fade bars (Tailwind bg-gradient-to-b/t / bg-linear-to-b/t …
+	// to-transparent overlays pinned to the container edges — Tailwind v4
+	// renamed the utility family from bg-gradient-to-* to bg-linear-to-*,
+	// and both spellings appear in the SPA bundle). On desktop they render
+	// as a smooth fade; in WKWebView (iOS 26/27) Tailwind v4's oklab
+	// gradient interpolation renders them as solid translucent grey bars
+	// that hang at the top/bottom of the screen. We don't own the SPA, so
+	// hide them with a scoped CSS rule — they are pointer-events-none
+	// aria-hidden decorations, so hiding is purely cosmetic and cannot
+	// break interaction.
 	function suppressScrollFades() {
 		try {
 			const doc = (globalThis as Record<string, unknown>).document as
@@ -720,10 +723,11 @@ declare global {
 			// Target only the SPA's scroll-fade hints: pointer-events-none,
 			// absolutely positioned, inset-x/inset-y edge pins with a
 			// to-transparent gradient. The message-list top/bottom bars are
-			// h-5 (20px) bg-gradient-to-b/t from-surface-100/from-background;
-			// the sidebar's left/right bars are w-8 bg-gradient-to-r/l. We
-			// deliberately exclude bg-gradient-to-br (avatar chips, buttons)
-			// and any non-edge usage by requiring the edge pin classes.
+			// h-5/h-8 bg-gradient-to-b/t / bg-linear-to-b/t
+			// from-surface-100/from-background; the sidebar's left/right
+			// bars are w-8 bg-gradient-to-r/l. We deliberately exclude
+			// bg-gradient-to-br (avatar chips, buttons) and any non-edge
+			// usage by requiring the edge pin classes.
 			style.textContent =
 				".pointer-events-none.absolute.inset-x-0[" +
 				"class*='bg-gradient-to-b']" +
@@ -731,11 +735,23 @@ declare global {
 				".pointer-events-none.absolute.inset-x-0[" +
 				"class*='bg-gradient-to-t']" +
 				"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-x-0[" +
+				"class*='bg-linear-to-b']" +
+				"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-x-0[" +
+				"class*='bg-linear-to-t']" +
+				"[class*='to-transparent']," +
 				".pointer-events-none.absolute.inset-y-0[" +
 				"class*='bg-gradient-to-r']" +
 				"[class*='to-transparent']," +
 				".pointer-events-none.absolute.inset-y-0[" +
 				"class*='bg-gradient-to-l']" +
+				"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-y-0[" +
+				"class*='bg-linear-to-r']" +
+				"[class*='to-transparent']," +
+				".pointer-events-none.absolute.inset-y-0[" +
+				"class*='bg-linear-to-l']" +
 				"[class*='to-transparent']" +
 				"{display:none !important}";
 			(doc.head || doc.documentElement).appendChild(style);

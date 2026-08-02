@@ -558,12 +558,17 @@ describe("solander-mobile-runtime", () => {
 				"scroll-fade-suppression",
 			);
 			const css = styleEl.textContent as string;
-			// Must hide the message-list top/bottom bars…
+			// Must hide the message-list top/bottom bars — both Tailwind v3
+			// (bg-gradient-to-*) and v4 (bg-linear-to-*) spellings…
 			expect(css).toContain("bg-gradient-to-b");
 			expect(css).toContain("bg-gradient-to-t");
+			expect(css).toContain("bg-linear-to-b");
+			expect(css).toContain("bg-linear-to-t");
 			// …and the sidebar left/right bars…
 			expect(css).toContain("bg-gradient-to-r");
 			expect(css).toContain("bg-gradient-to-l");
+			expect(css).toContain("bg-linear-to-r");
+			expect(css).toContain("bg-linear-to-l");
 			// …with display:none !important, appended to the document head.
 			expect(css).toContain("display:none !important");
 			expect(appended).toContain(styleEl);
