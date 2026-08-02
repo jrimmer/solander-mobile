@@ -51,6 +51,7 @@ type WsCtor = (new (
 function createRuntimeEnv(opts?: {
 	document?: unknown;
 	keyboardPlugin?: unknown;
+	nativePromise?: (opts: Record<string, unknown>) => Promise<unknown>;
 }): RuntimeEnv {
 	const localStorage = new Map<string, string>();
 	const origFetch = vi
@@ -111,6 +112,9 @@ function createRuntimeEnv(opts?: {
 		Request: globalThis.Request,
 		Capacitor: {
 			getPlatform: vi.fn(() => "ios"),
+			...(opts?.nativePromise
+				? { nativePromise: opts.nativePromise }
+				: {}),
 			Plugins: {
 				Badge: {
 					setBadge: badgeSetBadge,
@@ -301,6 +305,76 @@ describe("solander-mobile-runtime", () => {
 			);
 			expect(origFetch).toHaveBeenCalledWith(
 				"blob:capacitor://localhost/uuid",
+				undefined,
+			);
+		});
+	});
+
+	describe("binary-safe Connect RPC transport", () => {
+		it("routes /api/connect/ RPCs through the native plugin with responseType arraybuffer", async () => {
+			const protoBytes = new Uint8Array([0, 1, 2, 3, 4, 5, 255, 254]);
+			const b64 = Buffer.from(protoBytes).toString("base64");
+			const nativePromise = vi.fn().mockResolvedValue({
+				status: 200,
+				headers: { "content-type": "application/proto" },
+				url: "https://chat.example.com/api/connect/v1/GetViewer",
+				data: b64,
+			});
+			const { env, setServerUrl } = createRuntimeEnv({ nativePromise });
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as Fetcher;
+			const res = await fetcher("capacitor://localhost/api/connect/v1/GetViewer", {
+				method: "POST",
+				headers: { Authorization: "Bearer tok", "content-type": "application/proto" },
+			});
+
+			expect(nativePromise).toHaveBeenCalledWith(
+				"CapacitorHttp",
+				"request",
+				expect.objectContaining({
+					url: "https://chat.example.com/api/connect/v1/GetViewer",
+					method: "POST",
+					responseType: "arraybuffer",
+					headers: expect.objectContaining({
+						authorization: "Bearer tok",
+					}),
+				}),
+			);
+			// The base64-encoded proto body must survive the bridge intact.
+			expect(res.status).toBe(200);
+			const body = new Uint8Array(await (res as Response).arrayBuffer());
+			expect(Array.from(body)).toEqual(Array.from(protoBytes));
+		});
+
+		it("sends binary request bodies base64-encoded with dataType file", async () => {
+			const nativePromise = vi.fn().mockResolvedValue({
+				status: 200,
+				headers: { "content-type": "application/proto" },
+				url: "https://chat.example.com/api/connect/v1/GetViewer",
+				data: btoa("\u0000\u0001ok"),
+			});
+			const { env, setServerUrl } = createRuntimeEnv({ nativePromise });
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as Fetcher;
+			const bodyBytes = new Uint8Array([0, 1, 2, 255]);
+			await fetcher("https://chat.example.com/api/connect/v1/Room", {
+				method: "POST",
+				headers: { "content-type": "application/proto" },
+				body: bodyBytes as unknown as BodyInit,
+			});
+
+			const call = nativePromise.mock.calls[0]![2] as Record<string, unknown>;
+			expect(call.data).toBe(btoa(String.fromCharCode(0, 1, 2, 255)));
+			expect(call.dataType).toBe("file");
+		});
+
+		it("falls back to the patched fetch when no native bridge exists (web)", async () => {
+			const { env, origFetch, setServerUrl } = createRuntimeEnv();
+			setServerUrl("https://chat.example.com");
+			const fetcher = env.fetch as unknown as Fetcher;
+			await fetcher("/api/connect/v1/chat");
+			expect(origFetch).toHaveBeenCalledWith(
+				"https://chat.example.com/api/connect/v1/chat",
 				undefined,
 			);
 		});

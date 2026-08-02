@@ -203,7 +203,9 @@ declare global {
 			}
 		}
 
-		const result = origFetch(target, init);
+		const result = isConnectRpc(String(target))
+			? nativeConnectFetch(String(target), init)
+			: origFetch(target, init);
 
 		// Token-capture seam (U4): persist the bearer token from a successful
 		// /oauth/token exchange into SecureStorage for U11's push registration.
@@ -213,6 +215,128 @@ declare global {
 
 		return result;
 	};
+
+	// --- 2b. Binary-safe Connect RPC transport ---
+	// Capacitor's CapacitorHttp patched fetch calls the native plugin WITHOUT
+	// a responseType, so the native layer defaults to 'text' and does
+	// String(data:encoding:.utf8) on the body — which returns NIL for binary
+	// protobuf payloads, silently dropping the response (GetViewer,
+	// GetRuntimeConfig, ListRooms...). The SPA's gRPC-connect client then gets
+	// an empty body and loadCurrentUser fails, bouncing the app back to
+	// /login even after a successful login POST.
+	//
+	// Fix: for /api/connect/ RPCs, call the native plugin directly with
+	// responseType:'arraybuffer' (the native side base64-encodes the body,
+	// which survives the bridge) and rebuild a real Response from the bytes.
+	function isConnectRpc(url: string): boolean {
+		return /\/api\/connect\//.test(url);
+	}
+
+	function bytesToBase64(bytes: Uint8Array): string {
+		let bin = "";
+		for (let i = 0; i < bytes.length; i++)
+			bin += String.fromCharCode(bytes[i] ?? 0);
+		return btoa(bin);
+	}
+
+	function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+		const bin = atob(b64);
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+		return bytes;
+	}
+
+	function nativeConnectFetch(
+		target: string,
+		init: RequestInit | undefined,
+	): Promise<Response> {
+		const capacitor = (globalThis as Record<string, unknown>)
+			.Capacitor as
+			| {
+					nativePromise?: (
+						plugin: string,
+						method: string,
+						opts: Record<string, unknown>,
+					) => Promise<{
+						status: number;
+						headers: Record<string, string>;
+						url?: string;
+						data?: unknown;
+					} | undefined>;
+				}
+			| undefined;
+		if (!capacitor?.nativePromise) {
+			// Web/test fallback: the patched fetch is fine there.
+			return origFetch(target, init) as Promise<Response>;
+		}
+
+		// Mirror the native-bridge request-body conversion, but keep binary
+		// bodies binary (base64 + dataType 'file' → native base64-decodes).
+		const headersObj: Record<string, string> = {};
+		try {
+			const h = new Headers(init?.headers);
+			h.forEach((v, k) => {
+				headersObj[k] = v;
+			});
+		} catch {
+			/* ignore */
+		}
+		const contentType =
+			headersObj["content-type"] ?? headersObj["Content-Type"] ?? "";
+
+		let data: unknown;
+		let dataType = "text";
+		const body = init?.body;
+		if (typeof body === "string") {
+			data = body;
+			dataType = contentType.includes("application/json") ? "json" : "text";
+		} else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+			const bytes =
+				body instanceof Uint8Array ? body : new Uint8Array(body);
+			data = bytesToBase64(bytes);
+			dataType = "file";
+		} else if (body != null && typeof body === "object") {
+			data = JSON.stringify(body);
+			dataType = contentType.includes("application/json") ? "json" : "text";
+		} else {
+			data = undefined;
+		}
+
+		const method = (init?.method ?? "GET").toUpperCase();
+		return (async () => {
+			const native = await capacitor.nativePromise!(
+				"CapacitorHttp",
+				"request",
+				{
+					url: target,
+					method,
+					data,
+					dataType,
+					headers: headersObj,
+					responseType: "arraybuffer",
+				},
+			);
+			const status = native?.status ?? 0;
+			const headers = native?.headers ?? {};
+			let bodyBytes: BodyInit | null = null;
+			if (
+				status !== 204 &&
+				native?.data != null &&
+				typeof native.data === "string" &&
+				native.data.length > 0
+			) {
+				bodyBytes = base64ToBytes(native.data) as unknown as BodyInit;
+			}
+			const response = new Response(bodyBytes, {
+				status: status || 200,
+				headers,
+			});
+			Object.defineProperty(response, "url", {
+				value: native?.url ?? target,
+			});
+			return response;
+		})();
+	}
 
 	// --- 3. OAuth navigation interception (U4) ---
 	// Chatto's startServerOAuthFlow sets window.location.href to the server's
