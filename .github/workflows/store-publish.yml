@@ -171,23 +171,11 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-      - name: Upload to TestFlight
-        if: env.ASC_API_KEY != '' && env.IOS_DIST_P12_B64 != '' && env.GSI_PLIST_B64 != ''
-        run: |
-          # altool looks up AuthKey_<keyId>.p8 in its standard locations
-          # (cwd, ~/.appstoreconnect/private_keys/, ~/private_keys/) by key
-          # ID — it does not accept a path. Drop the key where altool finds
-          # it, then upload.
-          mkdir -p "$HOME/.appstoreconnect/private_keys"
-          cp "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" \
-            "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
-          chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
-          xcrun altool --upload-app \
-            -f "$RUNNER_TEMP/ipa/App.ipa" \
-            -t ios \
-            --apiKey "$ASC_KEY_ID" \
-            --apiIssuer "$ASC_ISSUER_ID" \
-            --verbose
+      # No separate upload step: exportOptions.plist sets
+      # destination=upload + method=app-store-connect, so -exportArchive
+      # itself uploads the build to App Store Connect (verified: the
+      # export log shows "Upload succeeded / Uploaded App"). A separate
+      # altool step would fail since the .ipa isn't left on disk.
 
   build-android:
     runs-on: ubuntu-latest

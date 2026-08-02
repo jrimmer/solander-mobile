@@ -85,6 +85,15 @@ app's `DEVELOPMENT_TEAM` is already `SPKZTCVC54`.
 
 - The first build you upload becomes available after Apple processes it
   (usually 5–30 min). It appears under **TestFlight** → **iOS Builds**.
+  As of 2026-08-02 two VALID builds (1 and 2) are already uploaded.
+- **How the upload works:** `store-publish.yml`'s export step does the
+  upload. `ios/App/exportOptions.plist` sets
+  `method=app-store-connect` + `destination=upload`, so
+  `xcodebuild -exportArchive` itself pushes the build to App Store
+  Connect (the export log shows "Upload succeeded / Uploaded App").
+  Do **not** add a separate `altool --upload-app` step — the
+  upload-destination export doesn't leave an .ipa on disk, so altool
+  fails with "File does not exist".
 - Add testers under **TestFlight → Testers & Groups** (email invites;
   they need the **TestFlight app** on their device and to accept).
 - You need at least one **Internal Group** or **External Group** for

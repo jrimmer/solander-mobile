@@ -25,6 +25,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Build the shell bundles first: boot-guard.spec.ts / runtime.spec.ts
+      # eval the BUILT .build/shell/*.js (see build-runtime.mjs) — running
+      # tests before the bundles exist makes them fail with ENOENT.
+      - name: Build runtime bundles
+        run: pnpm build-runtime
+
       # Unit tests for the runtime + lib modules (mocked webview env).
       - name: Unit tests
         run: pnpm test
