@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           # NO pnpm cache on release builds: tag-triggered workflows publish
           # artifacts and must be hermetic (zizmor cache-poisoning).
 
@@ -56,7 +56,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           # NO pnpm cache on release builds — hermetic (zizmor cache-poisoning).
 
       - uses: actions/setup-java@d7793b545071e98d581d3bf084a51c3213318a07 # v4
